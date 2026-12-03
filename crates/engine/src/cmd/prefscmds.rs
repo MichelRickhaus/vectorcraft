@@ -381,6 +381,14 @@ pub const PREF_SPECS: &[PrefSpec] = &[
     p!("systemTitleBar", "User Interface", "", "System Title Bar", bool),
     p!("appTitleBar", "User Interface", "", "VectorCraft Title Bar on Every Desktop", bool),
     p!("uiScaling", "User Interface", "UI Scaling", "Scale", num(0.75, 2.0, "×")),
+    p!(
+        "uiIconWeight",
+        "User Interface",
+        "Icons",
+        "Icon Weight",
+        choice(&[("light", "Light"), ("regular", "Regular"), ("bold", "Bold"), ("custom", "Custom")])
+    ),
+    p!("uiIconWeightCustom", "User Interface", "Icons", "Custom Weight", num(30.0, 270.0, "%")),
     p!("scaleCursorWithUi", "User Interface", "UI Scaling", "Scale Cursor Proportional to UI", bool),
     // `auto` or a language code the shell registers (`zh-hant`); the shell shows it as a dropdown.
     p!("interfaceLanguage", "User Interface", "Language", "Language", text),

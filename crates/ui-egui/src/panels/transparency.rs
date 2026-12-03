@@ -888,7 +888,7 @@ mod tests {
         let ppp = 2.0;
         let changed = AppSizes::parse(br#"{"all": {"size.thumb.lg": 72}}"#).expect("a size override");
         for density in [Size::Compact, Size::Comfortable] {
-            for sizes in [crate::theme::app_sizes(), Arc::new(changed.clone())] {
+            for sizes in [crate::theme::app_sizes(100.0), Arc::new(changed.clone())] {
                 let (cell, side) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(None)));
                 let (cell_seen, side_seen) = (Rc::clone(&cell), Rc::clone(&side));
                 let mut fixture = Fixture::new(move |ui| {

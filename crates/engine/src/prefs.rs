@@ -262,6 +262,11 @@ pub struct Prefs {
     pub open_documents_as_tabs: bool,
     pub large_tabs: bool,
     pub ui_scaling: f64,
+    /// User Interface › Icon Weight: how thick the interface's line icons are drawn: "light",
+    /// "regular" (the theme's own), "bold" or "custom" (`ui_icon_weight_custom`).
+    pub ui_icon_weight: String,
+    /// User Interface › Icon Weight › Custom: the line as a percentage of the theme's own.
+    pub ui_icon_weight_custom: f64,
     pub scale_cursor_with_ui: bool,
     /// UI language: `auto` (follow the system locale) or a language code such as `en`, `zh-hant`.
     /// The list of languages belongs to the shell (`ui-egui` i18n); an unknown code reads as `auto`.
@@ -713,6 +718,8 @@ impl Default for Prefs {
             open_documents_as_tabs: true,
             large_tabs: false,
             ui_scaling: 1.0,
+            ui_icon_weight: s("regular"),
+            ui_icon_weight_custom: 100.0,
             scale_cursor_with_ui: false,
             interface_language: s("auto"),
             ui_direction: s("language"),
