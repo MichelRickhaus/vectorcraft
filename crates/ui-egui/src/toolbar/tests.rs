@@ -1509,7 +1509,7 @@ fn rail_and_icon_column_glyphs_leave_room_in_their_buttons() {
         seen.get().expect("the fixture drew a frame")
     };
     for density in [Size::Compact, Size::Comfortable] {
-        let glyph = tokens(crate::theme::app_sizes(), density);
+        let glyph = tokens(crate::theme::app_sizes(100.0), density);
         let framework = tokens(Arc::new(AppSizes::default()), density);
         assert!(glyph <= framework, "{density:?}: {glyph}-point rail glyphs, the framework's {framework}");
         for ppp in [1.0_f32, 1.5, 2.0] {
@@ -1517,7 +1517,7 @@ fn rail_and_icon_column_glyphs_leave_room_in_their_buttons() {
             assert!((pixels - pixels.round()).abs() < 1e-3, "{density:?}: a {glyph}-point glyph covers {pixels} pixels at {ppp}x");
         }
     }
-    let glyph = tokens(crate::theme::app_sizes(), Size::Compact);
+    let glyph = tokens(crate::theme::app_sizes(100.0), Size::Compact);
     let gap = craft::theme::sizes::builtin(Size::Compact).base.space.gap.inline;
     for scale in [1.0_f32, 2.0] {
         let mut app = app_with(200, 200);
@@ -1668,7 +1668,7 @@ fn rail_scope_sets_the_ribbon_glyph_and_the_footer_puts_back_the_standard_place(
         seen_in.set(Some((place, small, rail, footer_place, footer_look, footer, lg)));
     });
     let mut root = RootEnv::new().density(Size::Compact);
-    root.sizes = crate::theme::app_sizes();
+    root.sizes = crate::theme::app_sizes(100.0);
     fixture.root(root).record_paint();
     fixture.frame(vec![]);
     let (place, small, rail, footer_place, footer_look, footer, lg) = seen.get().expect("the fixture drew a frame");

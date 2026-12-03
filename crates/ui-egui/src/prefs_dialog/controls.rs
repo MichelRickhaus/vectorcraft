@@ -16,6 +16,7 @@ const NUMBERS: &[(&str, u8, Option<f64>)] = &[
     ("hideCornerWidgetAbove", 0, None),
     ("trackingIncrement", 0, None),
     ("snappingTolerance", 1, None),
+    ("uiIconWeightCustom", 0, None),
 ];
 
 /// The decimals of a number row [`NUMBERS`] does not list.

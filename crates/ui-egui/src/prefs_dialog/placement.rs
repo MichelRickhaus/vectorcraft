@@ -193,6 +193,7 @@ pub(super) const PREF_PLACEMENT: &[Page] = &[
             section("Document Tabs", &["openDocumentsAsTabs", "largeTabs", "regularWidthTabTitles"]),
             section("Window", &["systemTitleBar", "appTitleBar", "linuxDisplayServer"]),
             section("UI Scaling", &["uiScaling", "scaleCursorWithUi"]),
+            section("Icons", &["uiIconWeight", "uiIconWeightCustom"]),
             section("Language", &["interfaceLanguage", "uiDirection"]),
         ],
     },
