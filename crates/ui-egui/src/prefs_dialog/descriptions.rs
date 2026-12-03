@@ -292,6 +292,8 @@ pub(crate) const DESCRIPTIONS: &[(&str, &str)] = &[
         "From the next start, VectorCraft draws the window's title bar even where the desktop would draw it, unless System Title Bar is on or the VECTORCRAFT_TITLEBAR variable chooses it.",
     ),
     ("uiScaling", "Makes the interface larger or smaller; art on the canvas keeps its size at the same zoom."),
+    ("uiIconWeight", "How thick the lines of the interface's icons are drawn; Custom takes the weight below."),
+    ("uiIconWeightCustom", "The icons' line weight as a percentage of Regular: under 100% is thinner, over is bolder."),
     ("scaleCursorWithUi", "The tool pointers VectorCraft draws grow and shrink with UI Scaling; off, they keep their size."),
     ("interfaceLanguage", "The language of the interface; Auto uses the system's language. The dialog switches language as soon as you choose one."),
     (
