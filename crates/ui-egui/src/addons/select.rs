@@ -2,7 +2,7 @@
 //! Select by Artboards dialog (#5548), which lists the artboards with their number, name and size,
 //! filters them by name, picks several, fits one in the window on double-click (#5549), and on OK
 //! runs `addon.select.byArtboards` with the relation chosen; Select by Link Status
-//! ([`link_status`], #5526); and Edit Points Only ([`points_only`]).
+//! ([`link_status`], #5526); Select Matching Shapes ([`shapes`]); Next and Previous Match ([`step`]); Select a Random Part ([`random_part`]); and Edit Points Only ([`points_only`]).
 
 use craft::behavior::{Selection, keyed};
 use craft::i18n::Folder;
@@ -26,8 +26,13 @@ use serde_json::{Value, json};
 use crate::VectorcraftApp;
 use crate::menus::{Sep, cp};
 
+pub mod find;
 pub mod link_status;
 pub mod points_only;
+pub mod random_part;
+pub mod saved;
+pub mod shapes;
+pub mod step;
 
 /// Select by Artboards, and its dialog's kind.
 pub const COMMAND: &str = "addon.select.byArtboards";
@@ -39,7 +44,13 @@ const LIST_ROWS: u16 = 9;
 
 /// Object › Plug-ins › Selection Tools.
 pub fn menu() -> Vec<Node> {
-    let mut v = vec![cp("Select by Artboards…", COMMAND, Value::Null), Sep];
+    let mut v = vec![cp("Select by Artboards…", COMMAND, Value::Null)];
+    v.extend(find::menu());
+    v.extend(shapes::menu());
+    v.extend(step::menu());
+    v.extend(random_part::menu());
+    v.extend(saved::menu());
+    v.push(Sep);
     v.extend(link_status::menu());
     v.push(Sep);
     v.extend(points_only::menu());

@@ -1145,7 +1145,7 @@ fn menu_dialog_app(command: &str) -> VectorcraftApp {
     let mut app = window(VectorcraftApp::new(Session::new(), Default::default()));
     app.run("file.new", json!({"width": 200, "height": 200, "artboards": 2})).unwrap();
     let crease = app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 60, "height": 20})).unwrap()["id"].as_u64().unwrap();
-    app.run("shape.rectangle", json!({"x": 100, "y": 10, "width": 60, "height": 20})).unwrap();
+    let plain = app.run("shape.rectangle", json!({"x": 100, "y": 10, "width": 60, "height": 20})).unwrap()["id"].as_u64().unwrap();
     app.run(crate::addons::packaging::SET_ROLE, json!({"role": "crease", "ids": [crease]})).unwrap();
     // A variable and a data set, for the dialogs that edit one.
     app.session.execute("variable.define", &json!({"name": "Name", "kind": "text"})).unwrap();
@@ -1153,6 +1153,10 @@ fn menu_dialog_app(command: &str) -> VectorcraftApp {
     app.run("select.all", json!({})).unwrap();
     if let Some(make) = envelope_for(command) {
         app.session.execute(make, &json!({})).unwrap();
+    }
+    // Select Matching Shapes looks for the shape of the one path selected.
+    if command == crate::addons::select::shapes::COMMAND {
+        app.run("select.set", json!({"ids": [plain]})).unwrap();
     }
     app
 }

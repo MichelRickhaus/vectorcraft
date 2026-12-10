@@ -19785,6 +19785,121 @@ left as it was.
 {"name":"run_command","arguments":{"command":"addon.select.byArtboards","params":{"artboards":[2,6,11],"relation":"inside"}}}
 ```
 
+`addon.select.byShape {sample?, within?, scaling?, rotation?, reversal?, mirror?, tolerance?, sameFill?, sameStroke?, mode?}` (Select Matching
+Shapes…) selects the paths that draw the same outline as a sample path (`sample`, or the one path selected), wherever
+they are. Only the outline counts: a copy redrawn with other anchors or starting at another point matches, and open
+and closed paths differ, also an open path whose ends touch. `scaling` (default on) allows another size, scaled the
+same both ways; `rotation` (off) any angle; `reversal` (on) the other drawing direction; `mirror` (off) mirror images,
+across a horizontal or vertical line, or any line with `rotation`. `tolerance` (0.1 pt, 0 to 100) is how far each
+outline may lie from the other at the found path's size. `sameFill` (off) keeps only paths filled with the sample's fill colour and `sameStroke` (off) only those with its
+stroke colour and weight, compared as Select › Same compares them. `within` is `document` (default), `artboard` (the active one),
+`layer` (the current one) or `selection` (the selected objects and what is inside them). `mode` `set` (default), `add`
+or `remove` changes the selection with the paths found. The sample may be a path of several pieces (subpaths) or a
+compound path (its members' pieces together). Such a shape matches a path or compound path with as many pieces, at most
+64, as many of them closed, when one move, turn, size and mirror, as the options allow, lays every piece of the sample
+over a piece of its own. A compound path is found as a whole, not its members one by one. Paths inside groups are
+found; guides are not, and hidden and locked ones are left out as Select All leaves them out. `skipped` counts the paths
+and compound paths not compared: more than 64 pieces, or a piece without length. Only the selection changes, not the document. It returns `count` (the matches, the sample among them),
+`selected`, `sample` and `skipped`.
+
+```json
+{"name":"run_command","arguments":{"command":"addon.select.byShape","params":{"rotation":true,"tolerance":0.2}}}
+```
+
+`addon.select.replaceByShape {replacement?, sample?, within?, scaling?, rotation?, reversal?, mirror?, tolerance?, sameFill?, sameStroke?, keep?,
+pick?, seed?, keepPaint?, keepTransparency?, scale?, angle?, placeAt?, only?, findOnly?, scaleStrokes?}` (Replace Matching Shapes…) puts a copy of the replacement art on each other path that draws the sample's
+shape, found as `addon.select.byShape` finds them (same options). Each copy is laid over its path as the sample is laid
+over that path: moved, and turned, scaled or mirrored as the options allow, so art drawn on the sample lands the same
+way on every match. With neither id given, the two selected objects are the sample (the lower, a path or a compound path) and
+the replacement (the upper). Each copy takes its path's place in the stacking order; `keep` (off) keeps the paths
+found under their copies. `pick` (default `whole`: the replacement as it is) puts one member of a replacement group on
+each path instead, moved so its centre is where the group's centre was: `inOrder` uses the members in turn from the top
+one, `reversed` from the bottom one, `random` a random one each time, and `randomOnce` a random one used only once, so
+that the paths past the last member are left as they are. The replacement must then be a group that is not a clipping
+group. `seed` (a whole number, default 0) picks which members the random choices take; the same seed picks the same
+ones. `keepPaint` (off) gives a copy that is a path the fills, strokes and effects of the path it goes on, so only
+its outline comes from the art; `keepTransparency` (off) gives each copy that path's opacity, blending mode, isolation
+and knockout. `scale` (1 to 10,000 %, default 100) and `angle` (−360 to 360°, default 0, counter-clockwise as the
+art lies over the sample) scale and turn each copy by that much more, about the art's centre. The sample, the
+replacement and paths inside the replacement stay as they are. `placeAt` (default `shape`: laid over each path as
+the art lies over the sample) puts copies on points of each path instead, the art's centre on the point, at its own
+size, turned so its horizontal runs the way the path runs there: `anchors` on every anchor point, `firstAnchor` and
+`lastAnchor` on one, `handles` on the end of every handle drawn out of its anchor. At a smooth anchor the copy runs
+along the curve, at a corner across the line halving the corner, and at a handle's end along the handle. A path with
+no such point gets no copy and stays; with no point on any of them it is an error. One undo step;
+the copies are selected. With no other path of that shape it is an error. It returns `count`, `ids` (the copies),
+`sample` and `skipped`.
+
+```json
+{"name":"run_command","arguments":{"command":"addon.select.replaceByShape","params":{"rotation":true,"keep":true,"pick":"randomOnce","seed":3}}}
+```
+
+`addon.select.step {ids, direction?}` (Step Through Objects) selects one of the objects `ids` lists on its own, in that
+order: with the selection one of them, the one after it (after the last, the first again), or before it with
+`direction: "previous"`; otherwise the first (the last for previous). Objects deleted since, hidden or locked are left
+out; with none left it is an error. Only the selection changes. It returns `id`, `index` (1-based, among those left),
+`count` and `bounds` (`[x0, y0, x1, y1]`, the object's geometric bounds). Next Match and Previous Match in Object ›
+Plug-ins › Selection Tools are UI commands (`addon.select.nextMatch`, `addon.select.previousMatch`, remote mode only)
+that run it: the first step takes the selection (several objects, as Select Matching Shapes leaves them) as the list,
+which is kept while one of them is selected; each step brings the object to the middle of the active view without
+changing the zoom and puts "Match n of N" in the status bar.
+
+`addon.select.replaceByShape` takes `only` (object ids: replace only the paths found among them; the others stay as
+they are; with none of them found it is an error) and `findOnly` (true: change nothing and select the paths that would
+get copies, which `ids` lists). Replace Matching Shapes… has a Replace choice: Every Match, or One Match at a Time,
+which previews the matches as the selection; its OK selects the first match and keeps the dialog's settings for
+Replace This Match (`addon.select.replaceMatch`, a UI command in Object › Plug-ins › Selection Tools, remote mode
+only). That replaces the match selected with `only: [it]`, as one undo step, and selects the next match as Next Match
+does; Next Match skips one. After the last match the stepping ends and the status bar says "Every match is replaced."
+
+`addon.select.find {within?, kind?, closed?, anchors?, length?, width?, height?, opacity?, blend?, name?, effects?, clipped?, mode?}`
+(Find Objects…) selects the objects that meet every criterion given, among those Select All takes and the objects
+inside groups and layers. A compound path counts as one object, not its members.
+- `kind`: `any` (default: every kind but groups), `path`, `compoundPath`, `group`, `text`, `image`, `symbol`,
+  `blend`, `envelope`, `mesh` or `placed`. With `any`, groups are not found themselves, only what is inside them;
+  with `group`, a group inside another one found is left out.
+- `closed` (true or false): paths and compound paths whose pieces are all closed, or that have an open one.
+- `anchors`, `length` (pt), `width` and `height` (pt, geometric bounds) and `opacity` (percent) are `[min, max]`;
+  either end may be null for no limit. Anchors and length count for paths and compound paths only.
+- `blend`: a blend mode name. `name`: text the object's name contains, ignoring case. `effects` (true or false):
+  with or without live effects. `clipped` (true or false): inside a clipping group or not.
+- `within` and `mode` are as for `addon.select.byShape`.
+
+A criterion an object has no value for (the anchor points of text) leaves it out. Only the selection changes. It
+returns `count` (the objects found) and `selected`. The desktop dialog previews what it finds as the selection; each
+range has a From and a To row, either of which can be left off.
+
+Shape searches are kept in the preferences, across launches and through Reset Preferences.
+`addon.select.shapeSearches {}` lists them: `searches` (`[{name, kind, settings}]` in the order saved; `kind` is
+`select` or `replace`) and `last` (`{select?, replace?}`, the settings each dialog last ran with).
+`addon.select.saveShapeSearch {kind, settings, name?}` saves settings. They are `addon.select.byShape`'s params
+other than `sample`, or for `replace` `addon.select.replaceByShape`'s other than `sample`, `replacement` and `only`
+(`findOnly` included). Each is checked as those commands check it. With `name` (1 to 64 characters after trimming)
+the search is saved under that name, replacing one of that name, and at most 20 are kept. Without a name, the
+settings become that kind's last ones. `addon.select.deleteShapeSearch {name}` deletes one. Plug-ins may list the
+searches but not save or delete them. In the desktop app, Select and Replace Matching Shapes open on their last
+settings and save them on OK. Their Save Settings As field also saves them under the name typed. Object › Plug-ins ›
+Selection Tools › Saved Shape Searches lists the saved searches (UI commands `addon.select.savedSearch1`…`10`): one
+opens its dialog on its settings, with the selection as that dialog needs it. Its Delete Saved Shape Search submenu
+(`addon.select.deleteSavedSearch1`…`10`) deletes one. Slots without a search are left out.
+
+```json
+{"name":"run_command","arguments":{"command":"addon.select.step","params":{"ids":[12,15,19],"direction":"next"}}}
+```
+
+`addon.select.randomPart {percent?, seed?}` (Select a Random Part) keeps a random part of the selected objects and
+deselects the rest: `percent` (1 to 100, default 50) of them, rounded to the nearest whole number of objects and at
+least one. `seed` (a whole number, default 0) picks which part: the same seed and selection keep the same objects, and
+another seed keeps another part. Anchor points and segments selected on the objects kept stay selected. Only the
+selection changes; with nothing selected it is an error. It returns `kept` and `of` (how many objects were selected).
+Select a Random Part… in Object › Plug-ins › Selection Tools opens a dialog with Percent to Keep and Seed that previews
+the part on the canvas; OK keeps it, Cancel puts the selection back. After Select Matching Shapes it picks a random
+part of the matches, which Edit › Clear deletes and Object › Hide hides (Object › Hide › Unselected hides the rest).
+
+```json
+{"name":"run_command","arguments":{"command":"addon.select.randomPart","params":{"percent":30,"seed":4}}}
+```
+
 The dialog lists every artboard with its number, name and size in the document's units. Search filters the list by
 name; a click chooses one artboard, Shift-click adds a range and Cmd/Ctrl-click toggles one, and Select All / None act
 on the rows shown (rows hidden by the search stay chosen). It opens with the active artboard chosen and Overlapping.

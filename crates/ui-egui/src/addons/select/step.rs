@@ -1,0 +1,139 @@
+//! Next Match and Previous Match (Object › Plug-ins › Selection Tools): step through the objects
+//! selected, as Select Matching Shapes leaves them, one at a time. The first step takes the
+//! selection as the list; each step selects the next object of it on its own
+//! (`addon.select.step`), brings it to the middle of the view and says "Match n of N". Replace
+//! This Match replaces the match selected, when Replace Matching Shapes started the stepping with
+//! One Match at a Time, and goes on to the next.
+
+use craft::menu::Node;
+use craft_geom::Point;
+use serde_json::{Value, json};
+use vectorcraft_doc::NodeId;
+
+use crate::VectorcraftApp;
+use crate::menus::c;
+
+/// Next Match.
+pub const NEXT: &str = "addon.select.nextMatch";
+/// Previous Match.
+pub const PREVIOUS: &str = "addon.select.previousMatch";
+/// Replace This Match.
+pub const REPLACE: &str = "addon.select.replaceMatch";
+
+/// The objects being stepped through, the document they are in, and, when Replace Matching Shapes
+/// started the stepping, its params for Replace This Match.
+#[derive(Clone, Default)]
+struct Stepping {
+    document: u64,
+    ids: Vec<NodeId>,
+    replace: Option<Value>,
+}
+
+fn key() -> egui::Id {
+    egui::Id::unique("vectorcraft.addon.select.stepping")
+}
+
+/// The menu items.
+pub fn menu() -> Vec<Node> {
+    vec![c("Next Match", NEXT), c("Previous Match", PREVIOUS), c("Replace This Match", REPLACE)]
+}
+
+/// Whether there is something to step through: several objects selected, or one of the list.
+pub(crate) fn enabled(app: &VectorcraftApp) -> bool {
+    list(app).is_some()
+}
+
+/// Whether Replace This Match can run: one match of a stepping Replace Matching Shapes started is selected.
+pub(crate) fn can_replace(app: &VectorcraftApp) -> bool {
+    kept(app).is_some_and(|k| k.replace.is_some())
+}
+
+/// The list kept, while the one object selected is in it.
+fn kept(app: &VectorcraftApp) -> Option<Stepping> {
+    let st = app.session.active()?;
+    let sel = &st.selection.objects;
+    let kept = app.ui_ctx.as_ref()?.data(|d| d.get_temp::<Stepping>(key()))?;
+    (kept.document == st.uid && sel.len() == 1 && kept.ids.contains(&sel[0])).then_some(kept)
+}
+
+/// The objects to step through: the selection when it has several; else the list kept.
+fn list(app: &VectorcraftApp) -> Option<Stepping> {
+    let st = app.session.active()?;
+    if st.selection.objects.len() >= 2 {
+        return Some(Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: None });
+    }
+    kept(app)
+}
+
+/// Selects the next object of the list, or the previous one with `back`, and brings it into view.
+pub(crate) fn run(app: &mut VectorcraftApp, back: bool) -> Result<Value, String> {
+    let stepping = list(app).ok_or_else(|| tl!("Select the objects to step through first, for example with Select Matching Shapes.").to_owned())?;
+    go(app, stepping, back)
+}
+
+/// Starts stepping through the selected objects, the matches Replace Matching Shapes found, so that
+/// Replace This Match replaces each with `replace`, its params.
+pub(crate) fn start(app: &mut VectorcraftApp, replace: Value) -> Result<Value, String> {
+    let st = app.session.active().ok_or("no document")?;
+    let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace) };
+    go(app, stepping, false)
+}
+
+/// Replace This Match: replaces the match selected as Replace Matching Shapes was set, as one undo
+/// step, and goes on to the next match.
+pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
+    let mut k =
+        kept(app).filter(|k| k.replace.is_some()).ok_or_else(|| tl!("Choose One Match at a Time in Replace Matching Shapes first.").to_owned())?;
+    let current = app.session.active().and_then(|st| st.selection.objects.first().copied()).ok_or("no document")?;
+    let i = k.ids.iter().position(|id| *id == current).ok_or("no match selected")?;
+    let mut p = k.replace.clone().unwrap_or_default();
+    p["only"] = json!([current.0]);
+    let r = app.run(super::shapes::REPLACE, p)?;
+    k.ids.remove(i);
+    if k.ids.is_empty() {
+        if let Some(ctx) = app.ui_ctx.clone() {
+            ctx.data_mut(|d| d.remove::<Stepping>(key()));
+        }
+        app.status(tl!("Every match is replaced."));
+        return Ok(r);
+    }
+    // The match after the one replaced comes first, while the copies are selected.
+    let n = k.ids.len();
+    let i = i % n;
+    let rotated: Vec<NodeId> = k.ids[i..].iter().chain(&k.ids[..i]).copied().collect();
+    let r = app.run("addon.select.step", json!({ "ids": rotated.iter().map(|i| i.0).collect::<Vec<_>>(), "direction": "next" }))?;
+    show(app, k, &r, i + 1, n);
+    Ok(r)
+}
+
+/// Steps through `stepping` with `addon.select.step` and keeps it.
+fn go(app: &mut VectorcraftApp, stepping: Stepping, back: bool) -> Result<Value, String> {
+    let r = app.run(
+        "addon.select.step",
+        json!({ "ids": stepping.ids.iter().map(|i| i.0).collect::<Vec<_>>(), "direction": if back { "previous" } else { "next" } }),
+    )?;
+    let n = |k: &str| r[k].as_u64().unwrap_or(0) as usize;
+    let (index, count) = (n("index"), n("count"));
+    show(app, stepping, &r, index, count);
+    Ok(r)
+}
+
+/// Keeps `stepping`, brings the match `addon.select.step` selected (its answer `r`) to the middle of
+/// the view and says "Match n of N".
+fn show(app: &mut VectorcraftApp, stepping: Stepping, r: &Value, index: usize, count: usize) {
+    if let Some(ctx) = app.ui_ctx.clone() {
+        ctx.data_mut(|d| d.insert_temp(key(), stepping));
+    }
+    if let (Some([x0, y0, x1, y1]), Some(v)) = (bounds(&r["bounds"]), app.view_mut()) {
+        v.center = Point::new((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+    }
+    app.status(crate::i18n::fmt(tl!("Match {n} of {count}"), &[("n", &index.to_string()), ("count", &count.to_string())]));
+}
+
+fn bounds(v: &Value) -> Option<[f64; 4]> {
+    let a = v.as_array()?;
+    Some([a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?, a.get(3)?.as_f64()?])
+}
+
+#[cfg(test)]
+mod tests;

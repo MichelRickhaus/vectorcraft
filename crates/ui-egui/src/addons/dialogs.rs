@@ -189,9 +189,21 @@ pub(crate) fn open_from_menu(app: &mut VectorcraftApp, id: &str) -> Option<Resul
         color::random_fill::COMMAND => color::random_fill::open,
         select::COMMAND => select::open,
         select::points_only::COMMAND => select::points_only::open,
+        select::find::COMMAND => select::find::open,
+        select::random_part::COMMAND => select::random_part::open,
+        select::shapes::COMMAND => select::shapes::open,
+        select::shapes::REPLACE => select::shapes::open_replace,
         _ => return super::arrange::open(app, id),
     };
     Some(open(app))
+}
+
+/// Whether `command` with `params` only changes the selection: its OK runs it without an interaction (an undo step), and a
+/// preview's error clears once a later preview or OK succeeds.
+fn selects_only(command: &str, params: &Value) -> bool {
+    [super::select::points_only::COMMAND, super::select::shapes::COMMAND, super::select::random_part::COMMAND, super::select::find::COMMAND]
+        .contains(&command)
+        || (command == super::select::shapes::REPLACE && params["findOnly"] == json!(true))
 }
 
 /// Once per frame: runs the preview of the open add-on dialog, commits or cancels it when the dialog has
@@ -243,7 +255,7 @@ fn pump_commit(app: &mut VectorcraftApp) {
             preview.keep_outside_edits(app);
         }
         app.addon_dialogs.preview = preview;
-        if spec.command == super::select::points_only::COMMAND {
+        if params.as_ref().is_ok_and(|p| selects_only(spec.command, p)) {
             match &answer {
                 Some(Err(_)) => app.addon_dialogs.preview_error = Some((app.ui.status_sets, app.ui.status.clone())),
                 Some(Ok(_)) => clear_preview_error(app),
@@ -271,17 +283,28 @@ fn pump_commit(app: &mut VectorcraftApp) {
                 app.status(tl!("The opening artboard was deleted. Reopen this dialog to continue."));
             } else {
                 let answer = match spec.params(app, &result.fields) {
-                    Ok(params) if spec.command == super::select::points_only::COMMAND => preview.commit_selection(app, spec.command, params),
-                    Ok(params) => preview.commit(app, spec.command, params),
+                    Ok(params) => {
+                        let selects = selects_only(spec.command, &params);
+                        let done = if selects {
+                            preview.commit_selection(app, spec.command, params.clone())
+                        } else {
+                            preview.commit(app, spec.command, params.clone())
+                        };
+                        done.map(|_| (selects, params))
+                    }
                     Err(error) => {
                         preview.cancel(app);
                         Err(error)
                     }
                 };
-                if let Err(error) = answer {
-                    app.status(error);
-                } else if spec.command == super::select::points_only::COMMAND {
-                    clear_preview_error(app);
+                match answer {
+                    Err(error) => app.status(error),
+                    Ok((selects, params)) => {
+                        if selects {
+                            clear_preview_error(app);
+                        }
+                        super::select::shapes::committed(app, spec.command, &result.fields, params);
+                    }
                 }
             }
             app.addon_dialogs.open = None;

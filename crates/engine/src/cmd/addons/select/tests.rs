@@ -654,3 +654,615 @@ mod edit_points_only {
         assert!(Session::new().execute(C, &Value::Null).is_err(), "without a document");
     }
 }
+
+/// An "L" of six corners at (x, y), `k` times its size and turned by `turn` radians about its corner.
+fn ell(s: &mut Session, x: f64, y: f64, k: f64, turn: f64) -> NodeId {
+    let (sin, cos) = turn.sin_cos();
+    let pts: Vec<Value> = [(0.0, 0.0), (30.0, 0.0), (30.0, 10.0), (10.0, 10.0), (10.0, 50.0), (0.0, 50.0)]
+        .iter()
+        .map(|(px, py)| {
+            let (px, py) = (px * k, py * k);
+            json!({"x": x + cos * px - sin * py, "y": y + sin * px + cos * py})
+        })
+        .collect();
+    NodeId(s.execute("path.create", &json!({"anchors": pts, "closed": true})).unwrap()["id"].as_u64().unwrap())
+}
+
+/// Select Matching Shapes finds copies of the sample anywhere, inside groups too, at another size
+/// when scaling is allowed and turned only when rotation is; another shape and hidden copies stay
+/// out.
+#[test]
+fn matching_shapes_are_found_wherever_they_are() {
+    const S: &str = "addon.select.byShape";
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let sample = ell(&mut s, 10.0, 10.0, 1.0, 0.0);
+    let moved = ell(&mut s, 200.0, 20.0, 1.0, 0.0);
+    let bigger = ell(&mut s, 60.0, 100.0, 2.0, 0.0);
+    let turned = ell(&mut s, 300.0, 200.0, 1.0, 0.7);
+    let grouped = ell(&mut s, 100.0, 300.0, 1.0, 0.0);
+    s.execute("select.set", &json!({"ids": [grouped.0]})).unwrap();
+    s.execute("object.group", &json!({})).unwrap();
+    let hidden = ell(&mut s, 250.0, 300.0, 1.0, 0.0);
+    s.edit("hide", |d, _| {
+        d.node_mut(hidden).unwrap().visible = false;
+        Ok(())
+    })
+    .unwrap();
+    rect(&mut s, 150.0, 150.0, 30.0, 50.0);
+    let sorted = |mut v: Vec<NodeId>| {
+        v.sort();
+        v
+    };
+    s.execute("select.set", &json!({"ids": [sample.0]})).unwrap();
+    let r = s.execute(S, &json!({})).unwrap();
+    assert_eq!(r["count"], json!(4), "{r}");
+    assert_eq!(sorted(s.doc().unwrap().selection.objects.clone()), sorted(vec![sample, moved, bigger, grouped]));
+    let r = s.execute(S, &json!({"sample": sample.0, "rotation": true})).unwrap();
+    assert_eq!(r["count"], json!(5), "turned too: {r}");
+    assert!(s.doc().unwrap().selection.objects.contains(&turned));
+    let r = s.execute(S, &json!({"sample": sample.0, "scaling": false, "mode": "remove"})).unwrap();
+    assert_eq!(r["count"], json!(3), "{r}");
+    assert_eq!(sorted(s.doc().unwrap().selection.objects.clone()), sorted(vec![bigger, turned]), "the same-size ones left the selection");
+    // Within the selection: only what is selected is looked at.
+    s.execute("select.set", &json!({"ids": [sample.0, moved.0, bigger.0]})).unwrap();
+    let r = s.execute(S, &json!({"sample": sample.0, "within": "selection", "scaling": false})).unwrap();
+    assert_eq!(r["count"], json!(2), "{r}");
+}
+
+#[test]
+fn matching_shapes_needs_one_path_to_compare_with() {
+    const S: &str = "addon.select.byShape";
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let a = ell(&mut s, 10.0, 10.0, 1.0, 0.0);
+    let b = ell(&mut s, 100.0, 10.0, 1.0, 0.0);
+    s.execute("select.none", &json!({})).unwrap();
+    assert!(s.execute(S, &json!({})).is_err(), "nothing selected");
+    s.execute("select.set", &json!({"ids": [a.0, b.0]})).unwrap();
+    assert!(s.execute(S, &json!({})).is_err(), "two selected");
+    assert!(s.execute(S, &json!({"sample": a.0, "tolerance": -1})).is_err());
+    assert!(s.execute(S, &json!({"sample": a.0, "within": "page"})).is_err());
+    assert_eq!(s.execute(S, &json!({"sample": a.0})).unwrap()["count"], json!(2));
+}
+
+/// Replace Matching Shapes puts a copy of the art above the sample on each other copy of the
+/// sample's shape, laid as the sample is laid over it (moved, turned, scaled), in its place, in
+/// one undo step; the sample and the art stay, and Keep keeps the paths found.
+#[test]
+fn matching_shapes_are_replaced_by_art_laid_alike() {
+    const R: &str = "addon.select.replaceByShape";
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let sample = ell(&mut s, 10.0, 10.0, 1.0, 0.0);
+    let found = [(200.0, 20.0, 1.0, 0.0), (60.0, 100.0, 2.0, 0.0), (300.0, 200.0, 1.0, 0.7)];
+    let copies: Vec<NodeId> = found.iter().map(|&(x, y, k, t)| ell(&mut s, x, y, k, t)).collect();
+    let other = rect(&mut s, 150.0, 150.0, 30.0, 50.0);
+    // A small square over the sample's corner, its centre 5 pt in from the corner both ways.
+    let art = NodeId(
+        s.execute(
+            "path.create",
+            &json!({"anchors": [{"x": 10, "y": 10}, {"x": 20, "y": 10}, {"x": 20, "y": 20}, {"x": 10, "y": 20}], "closed": true}),
+        )
+        .unwrap()["id"]
+            .as_u64()
+            .unwrap(),
+    );
+    let centre = |s: &Session, id: NodeId| {
+        let n = s.doc().unwrap().doc.node(id).cloned().unwrap();
+        let anchors = &n.path_data().unwrap().subpaths[0].anchors;
+        let k = anchors.len() as f64;
+        anchors.iter().fold((0.0, 0.0), |(x, y), a| (x + a.p.x / k, y + a.p.y / k))
+    };
+    s.execute("select.set", &json!({"ids": [sample.0, art.0]})).unwrap();
+    assert!(s.execute(R, &json!({"keep": true, "rotation": false})).unwrap()["count"] == json!(2), "the turned copy needs Any Angle");
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("select.set", &json!({"ids": [sample.0, art.0]})).unwrap();
+    let r = s.execute(R, &json!({"rotation": true})).unwrap();
+    assert_eq!(r["count"], json!(3), "{r}");
+    let placed: Vec<NodeId> = r["ids"].as_array().unwrap().iter().map(|v| NodeId(v.as_u64().unwrap())).collect();
+    let d = &s.doc().unwrap().doc;
+    assert!(copies.iter().all(|id| d.node(*id).is_none()), "the paths found are replaced");
+    assert!(d.node(sample).is_some() && d.node(art).is_some() && d.node(other).is_some());
+    for (&(x, y, k, t), id) in found.iter().zip(&placed) {
+        let (sin, cos) = f64::sin_cos(t);
+        let want = (x + k * (cos * 5.0 - sin * 5.0), y + k * (sin * 5.0 + cos * 5.0));
+        let got = centre(&s, *id);
+        assert!((got.0 - want.0).hypot(got.1 - want.1) < 0.5, "copy at {got:?}, expected {want:?}");
+    }
+    let mut sel = s.doc().unwrap().selection.objects.clone();
+    sel.sort();
+    assert_eq!(sel, placed, "the copies are selected");
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert!(copies.iter().all(|id| s.doc().unwrap().doc.node(*id).is_some()), "one undo brings them back");
+    // One object selected, or the art as its own sample: refused.
+    s.execute("select.set", &json!({"ids": [sample.0]})).unwrap();
+    assert!(s.execute(R, &json!({})).is_err());
+    assert!(s.execute(R, &json!({"sample": sample.0, "replacement": sample.0})).is_err());
+}
+
+/// Same Fill and Same Stroke narrow the matches to copies painted as the sample: another fill
+/// colour, or another stroke colour or weight, is left out only when asked.
+#[test]
+fn matching_shapes_can_ask_for_the_same_paint() {
+    const S: &str = "addon.select.byShape";
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let sample = ell(&mut s, 10.0, 10.0, 1.0, 0.0);
+    let alike = ell(&mut s, 100.0, 10.0, 1.0, 0.0);
+    let red = ell(&mut s, 200.0, 10.0, 1.0, 0.0);
+    let thick = ell(&mut s, 300.0, 10.0, 1.0, 0.0);
+    for id in [sample, alike, red, thick] {
+        s.execute("paint.setFill", &json!({"ids": [id.0], "color": "#2050c0"})).unwrap();
+        s.execute("paint.setStroke", &json!({"ids": [id.0], "color": "#000000"})).unwrap();
+    }
+    s.execute("paint.setFill", &json!({"ids": [red.0], "color": "#cc2200"})).unwrap();
+    s.execute("select.set", &json!({"ids": [thick.0]})).unwrap();
+    s.execute("stroke.set", &json!({"weight": 4})).unwrap();
+    let found = |s: &mut Session, p: Value| {
+        let r = s.execute(S, &p).unwrap();
+        let mut v = s.doc().unwrap().selection.objects.clone();
+        v.sort();
+        (r["count"].clone(), v)
+    };
+    assert_eq!(found(&mut s, json!({"sample": sample.0})).0, json!(4), "paint doesn't count by default");
+    assert_eq!(found(&mut s, json!({"sample": sample.0, "sameFill": true})).1, vec![sample, alike, thick]);
+    assert_eq!(found(&mut s, json!({"sample": sample.0, "sameStroke": true})).1, vec![sample, alike, red]);
+    assert_eq!(found(&mut s, json!({"sample": sample.0, "sameFill": true, "sameStroke": true})).1, vec![sample, alike]);
+}
+
+/// Step Through Objects selects each of the listed objects in turn, both ways round, and leaves out
+/// those deleted, hidden or locked since.
+#[test]
+fn step_goes_through_the_objects_in_turn() {
+    let mut s = three_boards();
+    let [a, b, c, d] = [10.0, 40.0, 70.0, 160.0].map(|x| rect(&mut s, x, 10.0, 20.0, 20.0));
+    let ids = json!([a.0, b.0, c.0, d.0]);
+    let go = |s: &mut Session, dir: &str| {
+        let r = s.execute("addon.select.step", &json!({"ids": ids, "direction": dir})).unwrap();
+        assert_eq!(s.doc().unwrap().selection.objects, vec![NodeId(r["id"].as_u64().unwrap())]);
+        (NodeId(r["id"].as_u64().unwrap()), r["index"].as_u64().unwrap(), r["count"].as_u64().unwrap())
+    };
+    s.execute("select.all", &json!({})).unwrap();
+    assert_eq!(go(&mut s, "next"), (a, 1, 4), "several selected: the first");
+    assert_eq!(go(&mut s, "next"), (b, 2, 4));
+    assert_eq!(go(&mut s, "previous"), (a, 1, 4));
+    assert_eq!(go(&mut s, "previous"), (d, 4, 4), "before the first, the last");
+    assert_eq!(go(&mut s, "next"), (a, 1, 4), "after the last, the first");
+    let r = s.execute("addon.select.step", &json!({"ids": [d.0]})).unwrap();
+    assert_eq!(r["bounds"], json!([160.0, 10.0, 180.0, 30.0]));
+
+    s.execute("select.set", &json!({"ids": [b.0]})).unwrap();
+    s.execute("object.hide", &json!({})).unwrap();
+    s.execute("select.set", &json!({"ids": [c.0]})).unwrap();
+    s.execute("edit.clear", &json!({})).unwrap();
+    s.execute("select.set", &json!({"ids": [a.0]})).unwrap();
+    assert_eq!(go(&mut s, "next"), (d, 2, 2), "the hidden and the deleted are left out");
+
+    for bad in [json!({}), json!({"ids": [a.0], "direction": "up"}), json!({"ids": [b.0, c.0]})] {
+        assert!(s.execute("addon.select.step", &bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn random_part_keeps_that_share_of_the_selection_the_same_for_a_seed() {
+    let mut s = three_boards();
+    let all: Vec<NodeId> = (0..10).map(|i| rect(&mut s, 5.0 + 9.0 * i as f64, 10.0, 6.0, 6.0)).collect();
+    let part = |s: &mut Session, p: Value| {
+        s.execute("select.set", &json!({"ids": all.iter().map(|id| id.0).collect::<Vec<_>>()})).unwrap();
+        let r = s.execute("addon.select.randomPart", &p).unwrap();
+        let mut kept = s.doc().unwrap().selection.objects.clone();
+        assert_eq!((r["kept"].clone(), r["of"].clone()), (json!(kept.len()), json!(10)));
+        assert!(kept.iter().all(|id| all.contains(id)));
+        kept.sort();
+        kept
+    };
+    assert_eq!(part(&mut s, json!({})).len(), 5, "half by default");
+    assert_eq!(part(&mut s, json!({"percent": 34})).len(), 3, "rounded to the nearest whole object");
+    assert_eq!(part(&mut s, json!({"percent": 1})).len(), 1, "at least one");
+    assert_eq!(part(&mut s, json!({"percent": 100})).len(), 10);
+    let one = part(&mut s, json!({"percent": 50, "seed": 7}));
+    assert_eq!(part(&mut s, json!({"percent": 50, "seed": 7})), one, "the same seed keeps the same part");
+    let others: Vec<Vec<NodeId>> = (8..14).map(|seed| part(&mut s, json!({"percent": 50, "seed": seed}))).collect();
+    assert!(others.iter().any(|o| *o != one), "other seeds keep other parts");
+
+    let before = s.doc().unwrap().selection.objects.clone();
+    for bad in [json!({"percent": 0}), json!({"percent": 101}), json!({"percent": "50"}), json!({"seed": -1}), json!({"seed": 1.5})] {
+        assert!(s.execute("addon.select.randomPart", &bad).is_err(), "{bad}");
+    }
+    assert_eq!(s.doc().unwrap().selection.objects, before);
+    s.execute("select.none", &json!({})).unwrap();
+    assert!(s.execute("addon.select.randomPart", &json!({})).is_err(), "nothing selected");
+}
+
+/// With a group as the replacement, `pick` puts one member on each path found, its centre where
+/// the group's centre would go: top first, bottom first, at random (the same for a seed) or each
+/// member once, leaving the paths past the last member as they are.
+#[test]
+fn matching_shapes_can_each_take_one_member_of_a_group() {
+    const R: &str = "addon.select.replaceByShape";
+    let scene = || {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+        let sample = ell(&mut s, 10.0, 10.0, 1.0, 0.0);
+        let found: Vec<NodeId> = (1..=4).map(|i| ell(&mut s, 10.0 + 100.0 * i as f64, 200.0, 1.0, 0.0)).collect();
+        // Squares 4, 6 and 8 pt wide, bottom to top, side by side over the sample.
+        let members: Vec<NodeId> = [(10.0, 4.0), (20.0, 6.0), (30.0, 8.0)].iter().map(|&(x, w)| rect(&mut s, x, 10.0, w, w)).collect();
+        s.execute("select.set", &json!({"ids": members.iter().map(|m| m.0).collect::<Vec<_>>()})).unwrap();
+        s.execute("object.group", &json!({})).unwrap();
+        let group = s.doc().unwrap().selection.objects[0];
+        (s, sample, found, group)
+    };
+    let bounds = |s: &Session, id: NodeId| {
+        let d = &s.doc().unwrap().doc;
+        d.node(id).unwrap().geometric_bounds_with(&d.symbol_boxes()).unwrap()
+    };
+    let run = |p: Value| {
+        let (mut s, sample, found, group) = scene();
+        let g = bounds(&s, group).center();
+        let mut p = p;
+        p["sample"] = json!(sample.0);
+        p["replacement"] = json!(group.0);
+        let r = s.execute(R, &p).unwrap();
+        let placed: Vec<NodeId> = r["ids"].as_array().unwrap().iter().map(|v| NodeId(v.as_u64().unwrap())).collect();
+        let widths: Vec<f64> = placed.iter().map(|id| (bounds(&s, *id).width() * 10.0).round() / 10.0).collect();
+        // Each sits where the group's centre goes: the found path is the sample moved along.
+        for (i, id) in placed.iter().enumerate() {
+            let c = bounds(&s, *id).center();
+            let want = (g.x + 100.0 * (i + 1) as f64, g.y + 190.0);
+            assert!((c.x - want.0).hypot(c.y - want.1) < 0.01, "copy {i} at {c:?}, expected {want:?}");
+        }
+        let left = found.iter().filter(|id| s.doc().unwrap().doc.node(**id).is_some()).count();
+        (widths, left)
+    };
+    assert_eq!(run(json!({"pick": "inOrder"})), (vec![8.0, 6.0, 4.0, 8.0], 0), "top first, then round again");
+    assert_eq!(run(json!({"pick": "reversed"})), (vec![4.0, 6.0, 8.0, 4.0], 0));
+    let (once, left) = run(json!({"pick": "randomOnce", "seed": 3}));
+    let mut sorted_once = once.clone();
+    sorted_once.sort_by(f64::total_cmp);
+    assert_eq!((sorted_once, left), (vec![4.0, 6.0, 8.0], 1), "each member once; the last path stays: {once:?}");
+    let (random, _) = run(json!({"pick": "random", "seed": 5}));
+    assert!(random.len() == 4 && random.iter().all(|w| [4.0, 6.0, 8.0].contains(w)), "{random:?}");
+    assert_eq!(run(json!({"pick": "random", "seed": 5})).0, random, "the same seed picks the same members");
+    let others: Vec<Vec<f64>> = (6..12).map(|seed| run(json!({"pick": "random", "seed": seed})).0).collect();
+    assert!(others.iter().any(|o| *o != random), "other seeds pick others");
+    assert_eq!(run(json!({})).0, vec![28.0; 4], "the whole group by default: 10 to 38 pt across");
+
+    let (mut s, sample, _, group) = scene();
+    let square = rect(&mut s, 300.0, 10.0, 5.0, 5.0);
+    for bad in [
+        json!({"sample": sample.0, "replacement": square.0, "pick": "inOrder"}),
+        json!({"sample": sample.0, "replacement": group.0, "pick": "shuffle"}),
+        json!({"sample": sample.0, "replacement": group.0, "pick": "random", "seed": -2}),
+    ] {
+        assert!(s.execute(R, &bad).is_err(), "{bad}");
+    }
+}
+
+/// Keep Paint gives a path placed the paint of the path it goes on, so only the outline comes from
+/// the art; Keep Transparency gives each copy that path's opacity and blending mode.
+#[test]
+fn matching_shapes_replaced_can_keep_their_paint_and_transparency() {
+    const R: &str = "addon.select.replaceByShape";
+    let run = |p: Value| {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+        let sample = ell(&mut s, 10.0, 10.0, 1.0, 0.0);
+        let found = ell(&mut s, 200.0, 10.0, 1.0, 0.0);
+        s.execute("paint.setFill", &json!({"ids": [found.0], "color": "#cc2200"})).unwrap();
+        s.execute("object.setProps", &json!({"id": found.0, "opacity": 50, "blend": "Multiply"})).unwrap();
+        let look = s.doc().unwrap().doc.node(found).unwrap().appearance.clone();
+        let art = rect(&mut s, 10.0, 10.0, 8.0, 8.0);
+        s.execute("paint.setFill", &json!({"ids": [art.0], "color": "#2050c0"})).unwrap();
+        let mut p = p;
+        p["sample"] = json!(sample.0);
+        p["replacement"] = json!(art.0);
+        let r = s.execute(R, &p).unwrap();
+        let copy = s.doc().unwrap().doc.node(NodeId(r["ids"][0].as_u64().unwrap())).cloned().unwrap();
+        (copy.appearance == look, copy.opacity, format!("{:?}", copy.blend))
+    };
+    let (painted, opacity, blend) = run(json!({}));
+    assert!(!painted && (opacity - 1.0).abs() < 1e-6 && blend == "Normal", "the art as it is: {opacity} {blend}");
+    assert!(run(json!({"keepPaint": true})).0, "the found path's paint");
+    let (painted, opacity, blend) = run(json!({"keepTransparency": true}));
+    assert!(!painted && (opacity - 0.5).abs() < 1e-6 && blend == "Multiply", "{opacity} {blend}");
+}
+
+/// Scale and Angle scale and turn each copy by that much more, about the art's centre, which stays
+/// where it would go.
+#[test]
+fn matching_shapes_replaced_can_be_scaled_and_turned_more() {
+    const R: &str = "addon.select.replaceByShape";
+    let run = |p: Value| {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+        let sample = ell(&mut s, 10.0, 10.0, 1.0, 0.0);
+        ell(&mut s, 200.0, 10.0, 1.0, 0.0);
+        let art = rect(&mut s, 10.0, 10.0, 8.0, 4.0);
+        let mut p = p;
+        p["sample"] = json!(sample.0);
+        p["replacement"] = json!(art.0);
+        let r = s.execute(R, &p)?;
+        let d = &s.doc().unwrap().doc;
+        let b = d.node(NodeId(r["ids"][0].as_u64().unwrap())).unwrap().geometric_bounds_with(&d.symbol_boxes()).unwrap();
+        let round = |v: f64| (v * 100.0).round() / 100.0;
+        Ok::<_, crate::EngineError>([b.width(), b.height(), b.center().x, b.center().y].map(round))
+    };
+    assert_eq!(run(json!({})).unwrap(), [8.0, 4.0, 204.0, 12.0]);
+    assert_eq!(run(json!({"scale": 200})).unwrap(), [16.0, 8.0, 204.0, 12.0]);
+    assert_eq!(run(json!({"angle": 90})).unwrap(), [4.0, 8.0, 204.0, 12.0]);
+    assert_eq!(run(json!({"scale": 50, "angle": -90})).unwrap(), [2.0, 4.0, 204.0, 12.0]);
+    for bad in [json!({"scale": 0}), json!({"scale": 10001}), json!({"angle": 361}), json!({"angle": "90"})] {
+        assert!(run(bad.clone()).is_err(), "{bad}");
+    }
+}
+
+/// Place At puts the art's centre on each anchor, the first or last one, or each handle's end, at
+/// its own size, turned to run the way the path runs there: across the line halving a corner.
+#[test]
+fn matching_shapes_replaced_can_take_copies_on_their_points() {
+    const R: &str = "addon.select.replaceByShape";
+    let line = |s: &mut Session, x: f64, y: f64| {
+        let pts = json!([{"x": x, "y": y}, {"x": x + 100.0, "y": y}, {"x": x + 100.0, "y": y + 100.0}]);
+        NodeId(s.execute("path.create", &json!({"anchors": pts, "closed": false})).unwrap()["id"].as_u64().unwrap())
+    };
+    let run = |place: &str| {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+        let sample = line(&mut s, 10.0, 10.0);
+        let found = line(&mut s, 300.0, 200.0);
+        let art = rect(&mut s, 0.0, 0.0, 10.0, 2.0);
+        let r = s.execute(R, &json!({"sample": sample.0, "replacement": art.0, "placeAt": place}));
+        let d = &s.doc().unwrap().doc;
+        let round = |v: f64| (v * 100.0).round() / 100.0;
+        r.map(|r| {
+            let boxes: Vec<[f64; 4]> = r["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| d.node(NodeId(v.as_u64().unwrap())).unwrap().geometric_bounds_with(&d.symbol_boxes()).unwrap())
+                .map(|b| [b.center().x, b.center().y, b.width(), b.height()].map(round))
+                .collect();
+            (boxes, d.node(found).is_some())
+        })
+    };
+    let corner = round2(12.0 / 2f64.sqrt());
+    assert_eq!(
+        run("anchors").unwrap(),
+        (vec![[300.0, 200.0, 10.0, 2.0], [400.0, 200.0, corner, corner], [400.0, 300.0, 2.0, 10.0]], false),
+        "along the line at the ends, at 45° on the corner; the path found goes"
+    );
+    assert_eq!(run("firstAnchor").unwrap().0, vec![[300.0, 200.0, 10.0, 2.0]]);
+    assert_eq!(run("lastAnchor").unwrap().0, vec![[400.0, 300.0, 2.0, 10.0]]);
+    assert!(run("handles").is_err(), "straight lines have no handles");
+    assert!(run("middle").is_err());
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+#[test]
+fn a_circle_found_takes_a_copy_on_each_handle_end() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    let circle = |s: &mut Session, x: f64| {
+        NodeId(s.execute("shape.ellipse", &json!({"x": x, "y": 10, "width": 60, "height": 60})).unwrap()["id"].as_u64().unwrap())
+    };
+    let sample = circle(&mut s, 10.0);
+    circle(&mut s, 200.0);
+    let art = rect(&mut s, 0.0, 200.0, 4.0, 4.0);
+    let anchors = s.doc().unwrap().doc.node(sample).unwrap().path_data().map_or(0, |pd| pd.subpaths[0].anchors.len());
+    let r = s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": art.0, "placeAt": "handles"})).unwrap();
+    assert_eq!(r["count"], json!(2 * anchors), "two handles at each smooth anchor: {r}");
+}
+
+/// `findOnly` selects the paths that would get copies and changes nothing; `only` replaces just the
+/// paths found among those it names, as one undo step, and is an error when it names no match.
+#[test]
+fn matching_shapes_can_be_found_first_and_replaced_one_at_a_time() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let a = rect(&mut s, 100.0, 10.0, 20.0, 20.0);
+    let b = rect(&mut s, 200.0, 10.0, 40.0, 40.0);
+    let other = NodeId(s.execute("shape.ellipse", &json!({"x": 300, "y": 10, "width": 30, "height": 10})).unwrap()["id"].as_u64().unwrap());
+    let art = rect(&mut s, 10.0, 200.0, 5.0, 5.0);
+    let base = json!({"sample": sample.0, "replacement": art.0});
+    let objects = |s: &Session| s.doc().unwrap().doc.layers[0].children().map_or(0, Vec::len);
+    let before = objects(&s);
+
+    let mut p = base.clone();
+    p["findOnly"] = json!(true);
+    let r = s.execute("addon.select.replaceByShape", &p).unwrap();
+    assert_eq!(r["ids"], json!([a.0, b.0]), "the sample and the ellipse are not among them: {r}");
+    assert_eq!(s.doc().unwrap().selection.objects, vec![a, b]);
+    assert_eq!(objects(&s), before, "nothing changed");
+
+    let mut p = base.clone();
+    p["only"] = json!([b.0, other.0]);
+    let r = s.execute("addon.select.replaceByShape", &p).unwrap();
+    assert_eq!(r["count"], json!(1), "{r}");
+    let d = &s.doc().unwrap().doc;
+    assert!(d.node(a).is_some() && d.node(b).is_none(), "only b is replaced");
+
+    let mut p = base;
+    p["only"] = json!([other.0]);
+    let e = s.execute("addon.select.replaceByShape", &p).unwrap_err().to_string();
+    assert!(e.contains("none of the objects in `only`"), "{e}");
+}
+
+/// Shape searches are saved by name (a name again replaces it), listed in the order saved, kept in
+/// the preferences file and by Reset Preferences, checked as the commands check their params, and
+/// deleted by name; without a name the settings become that kind's last.
+#[test]
+fn shape_searches_are_saved_listed_kept_and_deleted() {
+    let mut s = Session::new();
+    let save = |s: &mut Session, p: Value| s.execute("addon.select.saveShapeSearch", &p);
+    save(&mut s, json!({"kind": "select", "name": "Stars", "settings": {"rotation": true, "tolerance": 0.5}})).unwrap();
+    save(&mut s, json!({"kind": "replace", "name": " Dots ", "settings": {"placeAt": "anchors", "scale": 50}})).unwrap();
+    let r = save(&mut s, json!({"kind": "select", "name": "Stars", "settings": {"mirror": true}})).unwrap();
+    assert_eq!(r["count"], json!(2), "the same name replaces: {r}");
+    save(&mut s, json!({"kind": "replace", "settings": {"keep": true}})).unwrap();
+    let r = s.execute("addon.select.shapeSearches", &json!({})).unwrap();
+    assert_eq!(
+        r["searches"],
+        json!([
+            {"name": "Stars", "kind": "select", "settings": {"mirror": true}},
+            {"name": "Dots", "kind": "replace", "settings": {"placeAt": "anchors", "scale": 50}}
+        ])
+    );
+    assert_eq!(r["last"], json!({"replace": {"keep": true}}));
+
+    let file = s.prefs.to_json();
+    assert_eq!(file["shapeSearches"][1]["name"], json!("Dots"), "kept with the preferences");
+    s.execute("prefs.reset", &json!({})).unwrap();
+    assert_eq!(s.prefs.shape_searches.len(), 2, "Reset Preferences keeps them");
+
+    for (p, why) in [
+        (json!({"kind": "select", "settings": {"keep": true}}), "is not a setting of select"),
+        (json!({"kind": "replace", "settings": {"scale": 0}}), "`scale`"),
+        (json!({"kind": "select", "settings": {"within": "galaxy"}}), "`within`"),
+        (json!({"kind": "select", "settings": {"mirror": "yes"}}), "mirror"),
+        (json!({"kind": "other", "settings": {}}), "`kind`"),
+        (json!({"kind": "select", "name": "  ", "settings": {}}), "`name`"),
+    ] {
+        let e = save(&mut s, p.clone()).unwrap_err().to_string();
+        assert!(e.contains(why), "{p}: {e}");
+    }
+    for i in 0..18 {
+        save(&mut s, json!({"kind": "select", "name": format!("S{i}"), "settings": {}})).unwrap();
+    }
+    let e = save(&mut s, json!({"kind": "select", "name": "One too many", "settings": {}})).unwrap_err().to_string();
+    assert!(e.contains("20 shape searches"), "{e}");
+
+    let r = s.execute("addon.select.deleteShapeSearch", &json!({"name": "Stars"})).unwrap();
+    assert_eq!(r, json!({"deleted": "Stars", "count": 19}));
+    assert!(s.execute("addon.select.deleteShapeSearch", &json!({"name": "Stars"})).is_err());
+}
+
+/// A ring made as a compound path at (`x`, `y`), `k` times the size: an outer circle and a smaller
+/// one beside its middle, so the turn shows.
+fn ring(s: &mut Session, x: f64, y: f64, k: f64) -> NodeId {
+    let outer = s.execute("shape.ellipse", &json!({"x": x, "y": y, "width": 40.0 * k, "height": 40.0 * k})).unwrap()["id"].as_u64().unwrap();
+    let inner = s.execute("shape.ellipse", &json!({"x": x + 5.0 * k, "y": y + 15.0 * k, "width": 10.0 * k, "height": 10.0 * k})).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    s.execute("select.set", &json!({"ids": [outer, inner]})).unwrap();
+    s.execute("object.compoundPath.make", &json!({})).unwrap();
+    s.doc().unwrap().selection.objects[0]
+}
+
+/// Compound paths match as a whole: a copy, a bigger copy (with scaling) and a mirrored one (with
+/// mirror) are found, not the lone circle nor a ring with its hole elsewhere; Replace lays copies
+/// over them.
+#[test]
+fn compound_paths_are_found_and_replaced_as_a_whole() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let sample = ring(&mut s, 10.0, 10.0, 1.0);
+    let copy = ring(&mut s, 100.0, 10.0, 1.0);
+    let big = ring(&mut s, 200.0, 10.0, 2.0);
+    // The hole on the right: the sample mirrored.
+    let outer = s.execute("shape.ellipse", &json!({"x": 400, "y": 10, "width": 40, "height": 40})).unwrap()["id"].as_u64().unwrap();
+    let inner = s.execute("shape.ellipse", &json!({"x": 425, "y": 25, "width": 10, "height": 10})).unwrap()["id"].as_u64().unwrap();
+    s.execute("select.set", &json!({"ids": [outer, inner]})).unwrap();
+    s.execute("object.compoundPath.make", &json!({})).unwrap();
+    let mirrored = s.doc().unwrap().selection.objects[0];
+    let lone = s.execute("shape.ellipse", &json!({"x": 500, "y": 10, "width": 40, "height": 40})).unwrap()["id"].as_u64().unwrap();
+
+    let find = |s: &mut Session, p: Value| {
+        let mut p = p;
+        p["sample"] = json!(sample.0);
+        s.execute("addon.select.byShape", &p).unwrap();
+        let mut v = s.doc().unwrap().selection.objects.clone();
+        v.sort();
+        v
+    };
+    assert_eq!(find(&mut s, json!({"scaling": false})), vec![sample, copy]);
+    assert_eq!(find(&mut s, json!({})), vec![sample, copy, big]);
+    assert_eq!(find(&mut s, json!({"mirror": true})), vec![sample, copy, big, mirrored]);
+    assert!(!find(&mut s, json!({"mirror": true, "rotation": true})).contains(&NodeId(lone)), "one piece is another shape");
+
+    let art = rect(&mut s, 10.0, 300.0, 4.0, 4.0);
+    let r = s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": art.0})).unwrap();
+    assert_eq!(r["count"], json!(2), "{r}");
+    let d = &s.doc().unwrap().doc;
+    assert!(d.node(copy).is_none() && d.node(big).is_none() && d.node(mirrored).is_some());
+    // The copy on the big ring is twice the art's size.
+    let ids: Vec<NodeId> = r["ids"].as_array().unwrap().iter().map(|v| NodeId(v.as_u64().unwrap())).collect();
+    let b = d.bounds_of(&ids[1..], false).unwrap();
+    assert!((b.width() - 8.0).abs() < 0.05, "twice the size on the big ring: {b:?}");
+}
+
+/// Find Objects selects what meets every criterion given: kind, open or closed, anchors, length,
+/// size, opacity, blend mode, name, effects and clipping; groups only with kind group; a criterion
+/// an object has no value for leaves it out.
+#[test]
+fn find_objects_selects_what_meets_every_criterion() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let small = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let big = rect(&mut s, 100.0, 10.0, 80.0, 40.0);
+    let id = |v: Value| NodeId(v["id"].as_u64().unwrap());
+    let line = id(s.execute("path.create", &json!({"anchors": [{"x": 300, "y": 10}, {"x": 400, "y": 10}], "closed": false})).unwrap());
+    let text = id(s.execute("text.create", &json!({"x": 10, "y": 300, "text": "Hi", "size": 20})).unwrap());
+    let a = rect(&mut s, 500.0, 10.0, 10.0, 10.0);
+    let b = rect(&mut s, 520.0, 10.0, 10.0, 10.0);
+    s.execute("select.set", &json!({"ids": [a.0, b.0]})).unwrap();
+    s.execute("object.group", &json!({})).unwrap();
+    let group = s.doc().unwrap().selection.objects[0];
+    let clip = rect(&mut s, 600.0, 0.0, 100.0, 100.0);
+    let clipped = rect(&mut s, 610.0, 10.0, 30.0, 30.0);
+    s.execute("select.set", &json!({"ids": [clipped.0, clip.0]})).unwrap();
+    s.execute("object.clippingMask.make", &json!({})).unwrap();
+    let clip_group = s.doc().unwrap().selection.objects[0];
+    s.execute("transparency.set", &json!({"ids": [big.0], "opacity": 50, "blend": "Multiply"})).unwrap();
+    s.edit("name", |d, _| {
+        d.node_mut(small).unwrap().name = Some("Red Dot".into());
+        Ok(())
+    })
+    .unwrap();
+
+    let find = |s: &mut Session, p: Value| {
+        s.execute("addon.select.find", &p).unwrap();
+        let mut v = s.doc().unwrap().selection.objects.clone();
+        v.sort();
+        v
+    };
+    let sorted = |mut v: Vec<NodeId>| {
+        v.sort();
+        v
+    };
+    assert_eq!(find(&mut s, json!({"closed": false})), vec![line]);
+    assert_eq!(find(&mut s, json!({"anchors": [2, 2]})), vec![line]);
+    assert_eq!(find(&mut s, json!({"kind": "text"})), vec![text]);
+    assert_eq!(find(&mut s, json!({"kind": "group"})), sorted(vec![group, clip_group]), "a clipping group is a group too");
+    assert_eq!(find(&mut s, json!({"width": [50, null]})), sorted(vec![big, line, clip]));
+    assert_eq!(find(&mut s, json!({"length": [399, 401]})), vec![clip], "the 100 by 100 square is 400 round");
+    assert_eq!(find(&mut s, json!({"length": [99, 101]})), vec![line]);
+    assert_eq!(find(&mut s, json!({"opacity": [null, 60]})), vec![big]);
+    assert_eq!(find(&mut s, json!({"blend": "Multiply"})), vec![big]);
+    assert_eq!(find(&mut s, json!({"name": "red"})), vec![small]);
+    assert_eq!(find(&mut s, json!({"clipped": true, "kind": "path"})), sorted(vec![clip, clipped]));
+    assert_eq!(find(&mut s, json!({"effects": true})), vec![]);
+    s.execute("select.set", &json!({"ids": [small.0]})).unwrap();
+    s.execute("effect.apply", &json!({"effect": "stylize.dropShadow"})).unwrap();
+    assert_eq!(find(&mut s, json!({"effects": true})), vec![small]);
+    assert!(!find(&mut s, json!({"effects": false})).contains(&small));
+    // Everything together: closed paths of 4 anchors, at most 30 wide, not in a clipping group.
+    assert_eq!(
+        find(&mut s, json!({"kind": "path", "closed": true, "anchors": [4, 4], "width": [null, 30], "clipped": false})),
+        sorted(vec![small, a, b])
+    );
+    for (p, why) in [
+        (json!({"kind": "star"}), "`kind`"),
+        (json!({"width": [5, 1]}), "min is more"),
+        (json!({"width": "wide"}), "`width`"),
+        (json!({"blend": "Glow"}), "blend mode"),
+        (json!({"closed": "yes"}), "`closed`"),
+    ] {
+        let e = s.execute("addon.select.find", &p).unwrap_err().to_string();
+        assert!(e.contains(why), "{p}: {e}");
+    }
+}

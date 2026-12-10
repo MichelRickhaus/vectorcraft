@@ -10,6 +10,8 @@
 //! - [`segment_reshape`]: bending a segment by dragging a point on it (shared by the tools that
 //!   reshape segments directly).
 //! - [`pen`]: the Smart Pen's straight and curved segments and its point edits.
+//! - [`same_shape`]: whether two paths draw the same outline, allowing another size, angle,
+//!   direction or a mirror image (Selection Tools' Select Matching Shapes).
 //! - [`stencil`]: Stencil Bridges, the strips cut out of art so that a stencil cut from it keeps
 //!   its islands attached.
 
@@ -17,6 +19,7 @@ pub mod cleanup;
 pub mod keep_shape;
 pub mod pathtools;
 pub mod pen;
+pub mod same_shape;
 pub mod segment_reshape;
 pub mod stencil;
 
