@@ -17,23 +17,60 @@ pub enum ExtendMode {
     Straight,
     /// By stretching the last segment's curve on past its end (no anchor added).
     Bezier,
-    /// Along the circle that matches the end's curvature, at most half way round.
+    /// Along a circle leaving the end in its direction ([`Bend`] says which), at most half way round.
     Arc,
+    /// Along a spiral leaving the end in its direction that tightens as it goes ([`Bend`]).
+    Spiral,
 }
 
 impl ExtendMode {
-    pub const ALL: [Self; 3] = [Self::Straight, Self::Bezier, Self::Arc];
+    pub const ALL: [Self; 4] = [Self::Straight, Self::Bezier, Self::Arc, Self::Spiral];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Straight => "straight",
             Self::Bezier => "bezier",
             Self::Arc => "arc",
+            Self::Spiral => "spiral",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|m| m.id() == s)
+    }
+}
+
+/// The radius an arc or a spiral starts with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Radius {
+    /// The radius of the circle the end curves along (none where the end is straight).
+    Match,
+    /// That radius times a factor.
+    Scale(f64),
+    /// A radius of its own (pt), bending the way the end curves (left where it is straight).
+    Fixed(f64),
+}
+
+/// How an arc or a spiral bends: its first radius, and which way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bend {
+    pub radius: Radius,
+    /// Where the end is straight (so matching or scaling its radius gives none), bend with this
+    /// radius (pt) instead of carrying on straight.
+    pub straight: Option<f64>,
+    /// Bend the other way from how the end curves.
+    pub reverse: bool,
+    /// How fast a spiral tightens: its radius shrinks by this much for each unit it runs
+    /// ([`WINDING`] is the range).
+    pub winding: f64,
+}
+
+/// The range of [`Bend::winding`].
+pub const WINDING: (f64, f64) = (0.001, 0.99);
+
+impl Default for Bend {
+    fn default() -> Self {
+        Self { radius: Radius::Match, straight: None, reverse: false, winding: 0.4096 }
     }
 }
 
@@ -63,6 +100,11 @@ fn last_segment(sp: &SubPath) -> Option<CubicBez> {
 /// last anchor the way `mode` says, or shortened along itself by a negative `length`. `None` when it
 /// is closed, too short, not finite, or shortening would leave nothing of it.
 pub fn extend_open(sp: &SubPath, at_start: bool, length: f64, mode: ExtendMode) -> Option<SubPath> {
+    extend_open_bent(sp, at_start, length, mode, &Bend::default())
+}
+
+/// [`extend_open`], an arc or a spiral bending as `bend` says.
+pub fn extend_open_bent(sp: &SubPath, at_start: bool, length: f64, mode: ExtendMode, bend: &Bend) -> Option<SubPath> {
     if sp.closed || sp.anchors.len() < 2 || !length.is_finite() || !finite(sp) {
         return None;
     }
@@ -75,7 +117,14 @@ pub fn extend_open(sp: &SubPath, at_start: bool, length: f64, mode: ExtendMode) 
         _ if length == 0.0 => s,
         ExtendMode::Straight => straight_end(s, length)?,
         ExtendMode::Bezier => bezier_end(s, length)?,
-        ExtendMode::Arc => arc_end(s, length)?,
+        ExtendMode::Arc => {
+            let r = radius_of(&last_segment(&s)?, bend);
+            arc_end(s, length, r)?
+        }
+        ExtendMode::Spiral => {
+            let r = radius_of(&last_segment(&s)?, bend);
+            spiral_end(s, length, r, bend.winding)?
+        }
     };
     if at_start {
         out.reverse();
@@ -87,6 +136,11 @@ pub fn extend_open(sp: &SubPath, at_start: bool, length: f64, mode: ExtendMode) 
 /// way `mode` carries the end on, negative back along the path (never all of it). `None` when there
 /// is no such end.
 pub fn extend_length_to(sp: &SubPath, at_start: bool, to: Point, mode: ExtendMode) -> Option<f64> {
+    extend_length_to_bent(sp, at_start, to, mode, &Bend::default())
+}
+
+/// [`extend_length_to`], an arc or a spiral bending as `bend` says.
+pub fn extend_length_to_bent(sp: &SubPath, at_start: bool, to: Point, mode: ExtendMode, bend: &Bend) -> Option<f64> {
     if !(to.x.is_finite() && to.y.is_finite()) {
         return None;
     }
@@ -98,7 +152,7 @@ pub fn extend_length_to(sp: &SubPath, at_start: bool, to: Point, mode: ExtendMod
     let end = s.anchors.last()?.p;
     // Long enough to reach past the pointer; the original stays a prefix of the result.
     let probe = (to.distance(end) * 2.0).max(1.0);
-    let ext = extend_open(&s, false, probe, mode)?;
+    let ext = extend_open_bent(&s, false, probe, mode, bend)?;
     let (seg, t, _) = nearest_on(&ext, to)?;
     let before: f64 = (0..seg).map(|k| ext.segment(k).arclen(ACCURACY)).sum();
     let along = before + ext.segment(seg).subsegment(0.0..t).arclen(ACCURACY);
@@ -189,12 +243,32 @@ fn rot(v: Vec2, a: f64) -> Vec2 {
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `sp` carried on by an arc `len` pt long (at most half a circle) of the circle that leaves its
-/// end in its direction with the curvature it ends with; straight where it ends straight.
-fn arc_end(mut s: SubPath, len: f64) -> Option<SubPath> {
+/// The signed radius the end of `c` curves with (positive turning x toward y); `None` where it is
+/// straight.
+fn end_radius(c: &CubicBez) -> Option<f64> {
+    signed_radius(c.eval(0.96), c.eval(0.98), c.p3).filter(|r| r.abs() <= MAX_RADIUS)
+}
+
+/// The signed radius an arc or a spiral leaving the end of `c` starts with, as `bend` says;
+/// `None` to carry on straight.
+fn radius_of(c: &CubicBez, bend: &Bend) -> Option<f64> {
+    let own = end_radius(c);
+    let r = match (bend.radius, own) {
+        (Radius::Match, Some(r)) => r,
+        (Radius::Scale(f), Some(r)) => r * f,
+        (Radius::Fixed(x), _) => x.copysign(own.unwrap_or(1.0)),
+        (_, None) => bend.straight?,
+    };
+    let r = if bend.reverse { -r } else { r };
+    (r.is_finite() && r.abs() > TINY && r.abs() <= MAX_RADIUS).then_some(r)
+}
+
+/// `sp` carried on by an arc `len` pt long (at most half a circle) of the circle of signed radius
+/// `r` that leaves its end in its direction; straight without one.
+fn arc_end(mut s: SubPath, len: f64, r: Option<f64>) -> Option<SubPath> {
     let c = last_segment(&s)?;
     let dir = end_tangent(&c);
-    let Some(r) = signed_radius(c.eval(0.96), c.eval(0.98), c.p3).filter(|r| r.abs() <= MAX_RADIUS) else { return straight_end(s, len) };
+    let Some(r) = r else { return straight_end(s, len) };
     let radius = r.abs();
     let turn = (len / radius).min(PI).copysign(r);
     let normal: Vec2 = Vec2::new(-dir.y, dir.x) * r.signum();
@@ -215,6 +289,72 @@ fn arc_end(mut s: SubPath, len: f64) -> Option<SubPath> {
         let h_out = if j < pieces { q + t * h } else { q };
         let kind = if j < pieces { AnchorKind::Smooth } else { AnchorKind::Corner };
         s.anchors.push(Anchor { p: q, h_in: q - t * h, h_out, kind });
+    }
+    Some(s)
+}
+
+/// A spiral tightens until its radius is this share of the radius it starts with.
+const TIGHTEST: f64 = 0.02;
+
+/// `sp` carried on by a spiral `len` pt long (at most until it has tightened to [`TIGHTEST`]) that
+/// leaves its end in its direction with signed radius `r`, the radius shrinking by `winding` for
+/// each unit it runs; straight without a radius.
+fn spiral_end(mut s: SubPath, len: f64, r: Option<f64>, winding: f64) -> Option<SubPath> {
+    let c = last_segment(&s)?;
+    let dir = end_tangent(&c);
+    let Some(r) = r else { return straight_end(s, len) };
+    let w = winding.clamp(WINDING.0, WINDING.1);
+    let (r0, side) = (r.abs(), r.signum());
+    // The radius runs down as r0 − w·s, so the turn after s is −ln(1 − w·s/r0)/w.
+    let len = len.min(r0 * (1.0 - TIGHTEST) / w);
+    if len <= 0.0 {
+        return Some(s);
+    }
+    let turn_at = |d: f64| -(1.0 - w * d / r0).ln() / w;
+    let along_at = |turn: f64| r0 / w * (1.0 - (-w * turn).exp());
+    let total = turn_at(len);
+    let pieces = (total / (PI / 4.0)).ceil().max(1.0) as usize;
+    let tangent = |d: f64| rot(dir, side * turn_at(d));
+    // Positions by Simpson's rule along each piece.
+    let mut at = c.p3;
+    let mut from = 0.0;
+    let end = s.anchors.last_mut()?;
+    let first_h = {
+        let to = along_at(total / pieces as f64);
+        let dt = turn_at(to);
+        if dt > TINY { 4.0 / 3.0 * (dt / 4.0).tan() * (to / dt) } else { to / 3.0 }
+    };
+    end.h_out = at + dir * first_h;
+    if end.has_in() {
+        end.kind = AnchorKind::Smooth;
+    }
+    for j in 1..=pieces {
+        let to = along_at(total * j as f64 / pieces as f64).min(len);
+        let steps = 32;
+        let h = (to - from) / steps as f64;
+        let mut sum = Vec2::ZERO;
+        for k in 0..=steps {
+            let wgt = if k == 0 || k == steps {
+                1.0
+            } else if k % 2 == 1 {
+                4.0
+            } else {
+                2.0
+            };
+            sum += tangent(from + h * k as f64) * wgt;
+        }
+        let q = at + sum * (h / 3.0);
+        let (t_from, t_to) = (tangent(from), tangent(to));
+        let dt = turn_at(to) - turn_at(from);
+        let hl = if dt > TINY { 4.0 / 3.0 * (dt / 4.0).tan() * ((to - from) / dt) } else { (to - from) / 3.0 };
+        if j > 1 {
+            let prev = s.anchors.last_mut()?;
+            prev.h_out = prev.p + t_from * hl;
+        }
+        let kind = if j < pieces { AnchorKind::Smooth } else { AnchorKind::Corner };
+        s.anchors.push(Anchor { p: q, h_in: q - t_to * hl, h_out: q, kind });
+        at = q;
+        from = to;
     }
     Some(s)
 }

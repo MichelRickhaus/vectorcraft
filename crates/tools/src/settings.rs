@@ -108,7 +108,29 @@ const ROWS: &[Row] = &[
     (&["artboard"], None, &["moveArt", "scaleArt"]),
     // The add-ons' tools (`crate::addons`).
     (&[crate::addons::anchor_eraser::ID], None, &["size", "tolerance", "pressure"]),
-    (&[crate::addons::extend_path::ID], None, &["mode"]),
+    (
+        &[crate::addons::extend_path::ID],
+        None,
+        &[
+            "mode",
+            "radius",
+            "scale",
+            "fixedRadius",
+            "winding",
+            "color",
+            "anchorLimit",
+            "straightFixed",
+            "reverse",
+            "all",
+            "constrain",
+            "constrainTotal",
+            "percent",
+            "showLength",
+            "intersections",
+            "vary",
+            "variation",
+        ],
+    ),
     (&[crate::addons::corner_tool::ID], None, &["radius", "kind"]),
     (&[crate::addons::shared_edge::ID], None, &["diameter", "tolerance", "together"]),
     (
@@ -165,6 +187,17 @@ mod tests {
                     assert!(opts.get(*k).is_some(), "{id} reports `{k}` in {opts}");
                 }
             }
+        }
+    }
+
+    /// Every option Extend Path reports is kept between sessions: one added to the tool and not here would
+    /// come back at its default after a relaunch.
+    #[test]
+    fn every_extend_path_option_is_kept() {
+        let (_, _, keys) = ROWS.iter().find(|(tools, _, _)| tools.contains(&crate::addons::extend_path::ID)).expect("a row");
+        let reported = crate::create(crate::addons::extend_path::ID).options();
+        for key in reported.as_object().expect("an object").keys() {
+            assert!(keys.contains(&key.as_str()), "{key} is not kept");
         }
     }
 

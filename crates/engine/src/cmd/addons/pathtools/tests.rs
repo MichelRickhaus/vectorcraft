@@ -126,6 +126,39 @@ fn the_brush_tool_is_one_undo_step_per_stroke() {
 }
 
 #[test]
+fn extend_changes_the_other_ends_given_with_it_in_one_step() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
+    let b = line(&mut s, &[(0.0, 200.0), (50.0, 200.0)], false);
+    let n = steps(&s);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": [{"id": b.0, "end": "end"}]})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(0)), "{r}");
+    assert!((path(&s, b).length() - 70.0).abs() < 1e-6, "the same length");
+    assert_eq!(steps(&s), n + 1, "one undo step");
+    // By share: the shorter path grows by the same share of its own length.
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 12, "share": true, "also": [{"id": b.0, "end": "start"}]}))
+        .unwrap();
+    assert!((path(&s, b).length() - 70.0 * 1.1).abs() < 1e-3, "{}", path(&s, b).length());
+    // A factor scales one end's change: the tool's random variation.
+    let c = line(&mut s, &[(0.0, 400.0), (100.0, 400.0)], false);
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": [{"id": c.0, "end": "end", "factor": 1.5}]})).unwrap();
+    assert!((path(&s, c).length() - 130.0).abs() < 1e-6, "{}", path(&s, c).length());
+    assert!(
+        s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 5, "also": [{"id": c.0, "end": "end", "factor": 3}]}))
+            .is_err()
+    );
+    // An arc with a radius for straight ends bends a straight line; reversed, the other way.
+    let side = |s: &mut Session, reverse: bool| {
+        let l = line(s, &[(0.0, 300.0), (100.0, 300.0)], false);
+        let p = json!({"id": l.0, "end": "end", "length": 40, "mode": "arc", "straightRadius": 50, "reverse": reverse});
+        s.execute("addon.pathtools.extend", &p).unwrap();
+        path(s, l).subpaths[0].anchors.last().unwrap().p.y - 300.0
+    };
+    let (one, other) = (side(&mut s, false), side(&mut s, true));
+    assert!(one.abs() > 1.0 && one.signum() != other.signum(), "{one} {other}");
+}
+
+#[test]
 fn extend_lengthens_and_shortens_an_end() {
     let mut s = session();
     let l = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
@@ -147,7 +180,10 @@ fn extend_lengthens_and_shortens_an_end() {
             json!({"id": l.0, "end": "end"}),
             json!({"id": l.0, "end": "middle", "length": 5}),
             json!({"id": l.0, "end": "end", "length": 5, "to": [1, 1]}),
-            json!({"id": l.0, "end": "end", "length": 5, "mode": "spiral"}),
+            json!({"id": l.0, "end": "end", "length": 5, "mode": "helix"}),
+            json!({"id": l.0, "end": "end", "length": 5, "radius": {"scale": 0}}),
+            json!({"id": l.0, "end": "end", "length": 5, "winding": 2}),
+            json!({"id": l.0, "end": "end", "length": 5, "also": [{"id": sq.0, "end": "end"}]}),
             json!({"id": l.0, "end": "end", "length": -1000}),
             json!({"id": l.0, "end": "end", "length": 1e9}),
             json!({"id": l.0, "end": "end", "to": [1]}),

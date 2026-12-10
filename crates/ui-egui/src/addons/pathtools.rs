@@ -69,7 +69,11 @@ const ACTIONS: [(&str, &str); 4] = [
     ("Remove Points, Keep Shape", "addon.pathtools.removeKeepShape"),
 ];
 /// The Extend Path tool's modes, as (value, label).
-const EXTEND_MODES: [(&str, &str); 3] = [("straight", "Straight"), ("bezier", "Stretch Curve"), ("arc", "Arc")];
+const EXTEND_MODES: [(&str, &str); 4] = [("straight", "Straight"), ("bezier", "Stretch Curve"), ("arc", "Arc"), ("spiral", "Spiral")];
+/// The labels of the Extend Path tool's radius choices ([`extend_path::RADII`]), in its order.
+const EXTEND_RADII: [&str; 3] = ["Match the End's Curve", "Scale the End's Curve", "Fixed Radius"];
+/// The labels of the Extend Path tool's annotation colours ([`extend_path::COLOURS`]), in its order.
+const EXTEND_COLORS: [&str; 6] = ["Red", "Blue", "Magenta", "Green", "Cyan", "Black"];
 
 /// The Anchor Inspector panel's run-only state.
 pub(crate) struct Inspector {
@@ -320,7 +324,42 @@ fn fields_of(options: &Value) -> DialogFields {
 fn options_params(tool: &str, lengths: LengthUnits) -> Vec<Param> {
     if tool == extend_path::ID {
         let modes = EXTEND_MODES.iter().map(|(value, label)| ((*value).to_owned(), tl!(*label).into())).collect();
-        return vec![Param::new("mode", tl!("Mode"), ParamKind::choice(modes, Some("straight".into())))];
+        let radii = extend_path::RADII.iter().zip(EXTEND_RADII).map(|(id, label)| ((*id).to_owned(), tl!(label).into())).collect();
+        let colors = extend_path::COLOURS.iter().zip(EXTEND_COLORS).map(|((id, _), label)| ((*id).to_owned(), tl!(label).into())).collect();
+        let (slo, shi) = extend_path::SCALE_RANGE;
+        let (flo, fhi) = extend_path::FIXED_RANGE;
+        let (wlo, whi) = extend_path::WINDING_RANGE;
+        let (llo, lhi) = extend_path::LIMIT_RANGE;
+        let bends = || [FieldValue::Text("arc".into()), FieldValue::Text("spiral".into())];
+        return vec![
+            Param::new("all", tl!("Extend All Selected Open Paths"), ParamKind::bool(true)),
+            Param::new("vary", tl!("Vary Each Path's Change Randomly"), ParamKind::bool(false))
+                .under_row("all")
+                .enabled_when_in("all", [FieldValue::Bool(true)]),
+            Param::new("variation", tl!("Most Variation (%)"), ParamKind::number(Some(0.0), Some(100.0), 20.0, 5.0, 0))
+                .under_row("vary")
+                .enabled_when_in("vary", [FieldValue::Bool(true)]),
+            Param::new("mode", tl!("Mode"), ParamKind::choice(modes, Some("straight".into()))),
+            Param::new("winding", tl!("Spiral Winding"), ParamKind::number(Some(wlo), Some(whi), 0.4096, 0.01, 4))
+                .enabled_when_in("mode", [FieldValue::Text("spiral".into())]),
+            Param::new("radius", tl!("Arc and Spiral Radius"), ParamKind::choice(radii, Some("match".into()))).enabled_when_in("mode", bends()),
+            Param::new("scale", tl!("Scale (%)"), ParamKind::number(Some(slo), Some(shi), 50.0, 1.0, 1))
+                .enabled_when_in("radius", [FieldValue::Text("scale".into())]),
+            Param::new("fixedRadius", tl!("Fixed Radius"), ParamKind::number(Some(flo), Some(fhi), 50.0 * 72.0 / 25.4, 1.0, 2)).length(lengths),
+            Param::new("straightFixed", tl!("Use Fixed Radius on Straight Ends"), ParamKind::bool(false)),
+            Param::new("reverse", tl!("Bend the Other Way"), ParamKind::bool(false)),
+            Param::new("constrain", tl!("Change Length in Steps"), ParamKind::bool(false)),
+            Param::new("constrainTotal", tl!("Round the Total, Not the Change"), ParamKind::bool(true))
+                .under_row("constrain")
+                .enabled_when_in("constrain", [FieldValue::Bool(true)]),
+            Param::new("percent", tl!("Measure in % of Path Length"), ParamKind::bool(false)),
+            Param::new("showLength", tl!("Show Length"), ParamKind::bool(true)),
+            Param::new("intersections", tl!("Snap to Crossings"), ParamKind::bool(true)),
+            Param::new("anchorLimit", tl!("Largest Path to Snap To (Anchors)"), ParamKind::int(Some(llo as i64), Some(lhi as i64), 4000))
+                .under_row("intersections")
+                .enabled_when_in("intersections", [FieldValue::Bool(true)]),
+            Param::new("color", tl!("Annotation Color"), ParamKind::choice(colors, Some("red".into()))),
+        ];
     }
     if tool == trim::ID {
         return vec![Param::new("join", tl!("Join"), ParamKind::bool(true))];

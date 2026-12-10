@@ -190,6 +190,40 @@ fn extend_arc_follows_the_circle_the_end_curves_along() {
 }
 
 #[test]
+fn an_arc_takes_its_radius_and_side_from_the_bend() {
+    let sp = quarter();
+    let len = 60.0;
+    let dist = |b: &Bend| extend_open_bent(&sp, false, len, ExtendMode::Arc, b).unwrap().anchors.last().unwrap().p.distance(Point::ORIGIN);
+    // The quarter ends at (0, 100) turning about the origin: matching stays on its circle, half the
+    // radius curls inside it, a reversed bend leaves it outward.
+    let matched = dist(&Bend::default());
+    assert!(near(matched, 100.0, 3.0), "{matched}");
+    assert!(dist(&Bend { radius: Radius::Scale(0.5), ..Bend::default() }) < matched - 5.0);
+    assert!(dist(&Bend { reverse: true, ..Bend::default() }) > matched + 5.0);
+    // A straight end bends only with a radius for straight ends (or a fixed one).
+    let flat = line(&[(0.0, 0.0), (10.0, 0.0)], false);
+    let end_y = |b: &Bend| extend_open_bent(&flat, false, 20.0, ExtendMode::Arc, b).unwrap().anchors.last().unwrap().p.y;
+    assert!(end_y(&Bend::default()).abs() < 1e-9);
+    assert!(end_y(&Bend { straight: Some(30.0), ..Bend::default() }).abs() > 1.0);
+    assert!(end_y(&Bend { radius: Radius::Fixed(30.0), ..Bend::default() }).abs() > 1.0);
+}
+
+#[test]
+fn a_spiral_tightens_as_it_goes() {
+    let sp = quarter();
+    let out = extend_open_bent(&sp, false, 120.0, ExtendMode::Spiral, &Bend::default()).unwrap();
+    assert!(near(length(&out) - length(&sp), 120.0, 2.0), "{}", length(&out) - length(&sp));
+    // Each later anchor lies nearer the point the spiral winds round than an arc of the same
+    // start would: it ends inside the quarter's circle.
+    let end = out.anchors.last().unwrap().p;
+    assert!(end.distance(Point::ORIGIN) < 95.0, "{end:?}");
+    // It stops tightening before it closes up: a very long request is cut short.
+    let long = extend_open_bent(&sp, false, 1.0e5, ExtendMode::Spiral, &Bend::default()).unwrap();
+    assert!(length(&long) < 1.0e4);
+    assert!(long.anchors.iter().all(|a| a.p.x.is_finite() && a.p.y.is_finite()));
+}
+
+#[test]
 fn extend_bezier_stretches_the_last_curve_without_new_anchors() {
     let sp = quarter();
     let before = length(&sp);
