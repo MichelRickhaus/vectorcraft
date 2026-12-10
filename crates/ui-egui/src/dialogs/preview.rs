@@ -115,6 +115,7 @@ impl LivePreview {
     /// OK: keeps the previewed `cmd` as one undo step, or, when its preview is not running, keeps typing in progress
     /// and runs `cmd` as a step of its own; the command's warning, or a plug-in run's notice, shows in the status bar
     /// either way. Another edit in progress is left as it is and OK is refused. On an error the dialog stays open.
+    /// Answers what the command answered, as when it runs on its own.
     pub(crate) fn commit(self, app: &mut VectorcraftApp, cmd: &str, params: Value) -> Result<Value, String> {
         if !self.owns(app) {
             if app.session.in_interaction() {
@@ -140,7 +141,7 @@ impl LivePreview {
             app.status(warning.to_string());
         }
         crate::plugin_runs::show_notice(app, cmd, &answer);
-        Ok(Value::Null)
+        Ok(answer)
     }
 
     /// OK for a selection command: rolls its preview back and runs the command without an interaction.
