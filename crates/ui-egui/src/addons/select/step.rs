@@ -92,6 +92,14 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     p["only"] = json!([current.0]);
     p["pickFrom"] = json!(k.pick_from);
     let r = app.run(super::shapes::REPLACE, p)?;
+    // Each group member used once already: nothing was replaced, and nothing more will be.
+    if r["count"].as_u64() == Some(0) {
+        if let Some(ctx) = app.ui_ctx.clone() {
+            ctx.data_mut(|d| d.remove::<Stepping>(key()));
+        }
+        app.status(tl!("Every group member is used. The matches left stay as they are."));
+        return Ok(r);
+    }
     k.pick_from = r["pickNext"].as_u64().unwrap_or(k.pick_from);
     k.ids.remove(i);
     // Matches deleted since are no longer counted (the one replaced among them, unless kept).
