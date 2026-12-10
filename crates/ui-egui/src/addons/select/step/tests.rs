@@ -79,3 +79,68 @@ fn replace_one_match_at_a_time_steps_through_the_matches() {
     app.run("edit.undo", json!({})).unwrap();
     assert!(app.session.doc().unwrap().doc.node(b).is_some(), "each replacement is its own undo step");
 }
+
+/// A sample square below what is drawn after it.
+fn sample(app: &mut VectorcraftApp) -> NodeId {
+    NodeId(app.run("shape.rectangle", json!({"x": 10, "y": 200, "width": 20, "height": 20})).unwrap()["id"].as_u64().unwrap())
+}
+
+/// Replace (One Match at a Time) with `sample` and the art above it selected; the matches
+/// `[a, b, c]` of `app()`, the first selected.
+fn one_at_a_time(app: &mut VectorcraftApp, sample: NodeId, art: NodeId, pick: &str) {
+    app.run("select.set", json!({"ids": [sample.0, art.0]})).unwrap();
+    host::open_item(app, "Selection Tools", "Replace Matching Shapes…");
+    let id = host::dialog_id(app);
+    host::set(app, id, "replace", json!("oneAtATime"));
+    host::set(app, id, "pick", json!(pick));
+    host::frame(app);
+    assert!(host::confirm(app, id));
+    host::frame(app);
+}
+
+/// Review: with one member of a group per match, each Replace This Match takes the next member,
+/// as replacing them all at once does.
+#[test]
+fn replace_this_match_goes_on_through_the_group_members() {
+    let (mut app, [a, b, c]) = app();
+    let square = sample(&mut app);
+    let dot = app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap();
+    let tri = app.run("shape.polygon", json!({"cx": 30, "cy": 252, "radius": 3, "sides": 3})).unwrap()["id"].as_u64().unwrap();
+    app.run("select.set", json!({"ids": [dot, tri]})).unwrap();
+    app.run("object.group", json!({})).unwrap();
+    let group = selected(&app)[0];
+    one_at_a_time(&mut app, square, group, "inOrder");
+    let mut anchors = vec![];
+    for _ in [a, b, c] {
+        host::open_item(&mut app, "Selection Tools", "Replace This Match");
+        let d = &app.session.doc().unwrap().doc;
+        // The copy is the object the replaced match's place holds: find the newest path.
+        let newest = d.layers[0]
+            .children()
+            .unwrap()
+            .iter()
+            .filter_map(|n| n.path_data().map(|p| (n.id, p.subpaths[0].anchors.len())))
+            .max_by_key(|(id, _)| id.0)
+            .unwrap();
+        anchors.push(newest.1);
+    }
+    assert_eq!(anchors, vec![3, 4, 3], "top member, the other, the top again");
+}
+
+/// Review: a match deleted while stepping is left out of the count, and the stepping goes on.
+#[test]
+fn a_match_deleted_while_stepping_is_left_out() {
+    let (mut app, [a, b, c]) = app();
+    let square = sample(&mut app);
+    let art = NodeId(app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap());
+    one_at_a_time(&mut app, square, art, "whole");
+    assert_eq!(selected(&app), vec![a]);
+    app.run("select.set", json!({"ids": [b.0]})).unwrap();
+    app.run("edit.clear", json!({})).unwrap();
+    app.run("select.set", json!({"ids": [a.0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert_eq!(selected(&app), vec![c]);
+    assert_eq!(app.ui.status, "Match 1 of 1");
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert_eq!(app.ui.status, "Every match is replaced.");
+}

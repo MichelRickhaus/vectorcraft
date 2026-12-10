@@ -197,7 +197,9 @@ pub fn fit_shape(sample: &Outline, other: &Outline, opts: &SameShape) -> Option<
     if sample.closed != other.closed || opts.tolerance.is_nan() || opts.tolerance < 0.0 {
         return None;
     }
-    let scale = if opts.scaling { other.size / sample.size } else { 1.0 };
+    // The lengths' ratio: unlike the spread of points at equal steps, it doesn't change with the
+    // point an outline starts at.
+    let scale = if opts.scaling { other.length / sample.length } else { 1.0 };
     if !scale.is_finite() || scale <= 0.0 {
         return None;
     }
@@ -257,7 +259,8 @@ pub fn fit_shape(sample: &Outline, other: &Outline, opts: &SameShape) -> Option<
     let (cost, pr) = best?;
     // Far off on average: no need for the finer look (the floor above is never more than this).
     let rms = (cost / N as f64).sqrt();
-    if rms > 4.0 * opts.tolerance + 0.02 * other.size {
+    // Before the start point is refined, paired points may lie up to half a step apart.
+    if rms > 4.0 * opts.tolerance + 0.02 * other.size + 0.5 * other.length / N as f64 {
         return None;
     }
     // The start point between two steps: refine where the other outline's points begin, so the
@@ -288,7 +291,10 @@ pub fn fit_shape(sample: &Outline, other: &Outline, opts: &SameShape) -> Option<
     let sample_pts: Vec<Vec2> = centred(sample, sample.spread(CHECK, 0.0)).into_iter().map(place).collect();
     let other_pts: Vec<Vec2> = centred(other, other.spread(CHECK, 0.0));
     let tol = opts.tolerance * (1.0 + 1e-9) + 1e-9;
-    let fits = sample_pts.iter().all(|p| distance_to(*p, &other_line) <= tol) && other_pts.iter().all(|p| distance_to(*p, &sample_line) <= tol);
+    // Points at equal steps, and every corner of each flattened outline: a narrow detour between
+    // two steps still shows at its corners.
+    let fits = sample_pts.iter().chain(&sample_line).all(|p| distance_to(*p, &other_line) <= tol)
+        && other_pts.iter().chain(&other_line).all(|p| distance_to(*p, &sample_line) <= tol);
     let mirror = match pr.mirror {
         1 => Affine::scale_non_uniform(-1.0, 1.0),
         2 => Affine::scale_non_uniform(1.0, -1.0),
@@ -308,6 +314,17 @@ pub const MAX_PIECES: usize = 64;
 /// Whether `sample`, laid by `laid` (a move, turn, size and mirror), lies over `other`: every point
 /// along each outline within `tolerance` of the other outline.
 pub fn lies_over(sample: &Outline, other: &Outline, laid: Affine, tolerance: f64) -> bool {
+    lies_over_as(sample, other, laid, tolerance, true)
+}
+
+/// Twice the signed area a closed polyline encloses.
+fn area2(line: &[Vec2]) -> f64 {
+    line.windows(2).map(|w| w[0].x * w[1].y - w[1].x * w[0].y).sum()
+}
+
+/// [`lies_over`], and with `reversal` false also drawn the same way: an open outline starting at
+/// the other's start, a closed one turning the same way round.
+fn lies_over_as(sample: &Outline, other: &Outline, laid: Affine, tolerance: f64, reversal: bool) -> bool {
     if sample.closed != other.closed || tolerance.is_nan() || tolerance < 0.0 {
         return false;
     }
@@ -324,20 +341,47 @@ pub fn lies_over(sample: &Outline, other: &Outline, laid: Affine, tolerance: f64
     let tol = tolerance * (1.0 + 1e-9) + 1e-9;
     let sample_line: Vec<Vec2> = sample.line.iter().map(|p| (laid * *p).to_vec2()).collect();
     let other_line: Vec<Vec2> = other.line.iter().map(|p| p.to_vec2()).collect();
-    sample.spread(CHECK, 0.0).into_iter().all(|p| distance_to((laid * p).to_vec2(), &other_line) <= tol)
-        && other.spread(CHECK, 0.0).into_iter().all(|p| distance_to(p.to_vec2(), &sample_line) <= tol)
+    if !reversal {
+        let same_way = if sample.closed {
+            area2(&sample_line) * area2(&other_line) > 0.0
+        } else {
+            let (Some(a), Some(b), Some(z)) = (sample_line.first(), other_line.first(), other_line.last()) else { return false };
+            (*a - *b).hypot() <= (*a - *z).hypot()
+        };
+        if !same_way {
+            return false;
+        }
+    }
+    let sample_pts: Vec<Vec2> = sample.spread(CHECK, 0.0).into_iter().map(|p| (laid * p).to_vec2()).collect();
+    let other_pts: Vec<Vec2> = other.spread(CHECK, 0.0).into_iter().map(|p| p.to_vec2()).collect();
+    sample_pts.iter().chain(&sample_line).all(|p| distance_to(*p, &other_line) <= tol)
+        && other_pts.iter().chain(&other_line).all(|p| distance_to(*p, &sample_line) <= tol)
 }
 
-/// Whether every piece of `sample`, laid by `laid`, lies over a piece of `other` of its own.
-fn pieces_lie_over(sample: &[Outline], other: &[Outline], laid: Affine, tolerance: f64) -> bool {
-    let mut used = vec![false; other.len()];
-    sample.iter().all(|s| match (0..other.len()).find(|&m| !used[m] && lies_over(s, &other[m], laid, tolerance)) {
-        Some(m) => {
-            used[m] = true;
-            true
+/// Whether every piece of `sample`, laid by `laid`, lies over a piece of `other` of its own: a
+/// pairing of all the pieces, found as a maximum matching (each piece may lie over several).
+fn pieces_lie_over(sample: &[Outline], other: &[Outline], laid: Affine, opts: &SameShape) -> bool {
+    let n = sample.len();
+    let fits: Vec<Vec<usize>> =
+        sample.iter().map(|s| (0..other.len()).filter(|&m| lies_over_as(s, &other[m], laid, opts.tolerance, opts.reversal)).collect()).collect();
+    if fits.iter().any(Vec::is_empty) {
+        return false;
+    }
+    // Kuhn's augmenting paths: `owner[m]` is the sample piece paired with other piece `m`.
+    fn pair(i: usize, fits: &[Vec<usize>], seen: &mut [bool], owner: &mut [Option<usize>]) -> bool {
+        for &m in &fits[i] {
+            if !seen[m] {
+                seen[m] = true;
+                if owner[m].is_none_or(|j| pair(j, fits, seen, owner)) {
+                    owner[m] = Some(i);
+                    return true;
+                }
+            }
         }
-        None => false,
-    })
+        false
+    }
+    let mut owner = vec![None; other.len()];
+    (0..n).all(|i| pair(i, &fits, &mut vec![false; other.len()], &mut owner))
 }
 
 /// When `other` draws the same shape as `sample`, both of several pieces (the subpaths of a path,
@@ -362,14 +406,28 @@ pub fn fit_pieces(sample: &[Outline], other: &[Outline], opts: &SameShape) -> Op
         .filter(|&i| i != key)
         .max_by(|&i, &j| sample[i].centre.distance(sample[key].centre).total_cmp(&sample[j].centre.distance(sample[key].centre)))
         .filter(|&i| sample[i].centre.distance(sample[key].centre) > 1e-6 * sample[key].size.max(1e-9));
+    // The longest piece but the key, for shapes whose pieces share one centre.
+    let alt = (0..sample.len()).filter(|&i| i != key).max_by(|&i, &j| sample[i].length.total_cmp(&sample[j].length));
     let mirrors: &[Affine] = if opts.mirror { &[Affine::IDENTITY, Affine::FLIP_X, Affine::FLIP_Y] } else { &[Affine::IDENTITY] };
     for (j, cand) in other.iter().enumerate() {
         if let Some(laid) = fit_shape(&sample[key], cand, opts)
-            && pieces_lie_over(sample, other, laid, opts.tolerance)
+            && pieces_lie_over(sample, other, laid, opts)
         {
             return Some(laid);
         }
-        let Some(s2) = second else { continue };
+        let Some(s2) = second else {
+            // Every piece centred on the key's: another piece's own fit tells the turn the key can't.
+            if let Some(alt) = alt {
+                for o2 in other.iter().filter(|o| o.closed == sample[alt].closed) {
+                    if let Some(laid) = fit_shape(&sample[alt], o2, opts)
+                        && pieces_lie_over(sample, other, laid, opts)
+                    {
+                        return Some(laid);
+                    }
+                }
+            }
+            continue;
+        };
         if sample[key].closed != cand.closed {
             continue;
         }
@@ -388,7 +446,7 @@ pub fn fit_pieces(sample: &[Outline], other: &[Outline], opts: &SameShape) -> Op
                     continue;
                 }
                 let laid = Affine::translate(q1.to_vec2()) * Affine::rotate(angle) * Affine::scale(scale) * mirror * Affine::translate(-p1.to_vec2());
-                if pieces_lie_over(sample, other, laid, opts.tolerance) {
+                if pieces_lie_over(sample, other, laid, opts) {
                     return Some(laid);
                 }
             }

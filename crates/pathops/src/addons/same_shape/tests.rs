@@ -153,3 +153,55 @@ fn a_shape_of_several_pieces_matches_as_a_whole() {
     more.push(circle(300.0, 0.0, 3.0));
     assert!(fit_pieces(&outlines(&sample), &outlines(&more), &any).is_none());
 }
+
+fn poly(pts: &[(f64, f64)], closed: bool) -> SubPath {
+    SubPath::polyline(&pts.iter().map(|(x, y)| Point::new(*x, *y)).collect::<Vec<_>>(), closed)
+}
+
+/// Review: a big square starting at another point is the same shape, scale and all.
+#[test]
+fn another_start_point_keeps_the_size() {
+    let a = poly(&[(0.0, 0.0), (1024.0, 0.0), (1024.0, 1024.0), (0.0, 1024.0)], true);
+    let b = poly(&[(16.0, 0.0), (1024.0, 0.0), (1024.0, 1024.0), (0.0, 1024.0), (0.0, 0.0)], true);
+    assert!(matches(&a, &b, SameShape { scaling: true, ..STRICT }));
+}
+
+/// Review: a narrow detour between the points checked at equal steps still counts.
+#[test]
+fn a_narrow_detour_is_not_the_same_shape() {
+    let plain = poly(&[(0.0, 0.0), (1020.0, 0.0)], false);
+    let detours = poly(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (1.0, 0.0), (1019.0, 0.0), (1019.0, -1.0), (1019.0, 0.0), (1020.0, 0.0)], false);
+    assert!(!matches(&plain, &detours, STRICT));
+}
+
+/// Review: with reversal off, a piece drawn the other way doesn't match, even when the key piece
+/// is drawn the same way; with reversal on it does.
+#[test]
+fn reversal_off_holds_for_every_piece() {
+    let key = ell();
+    let short = poly(&[(100.0, 0.0), (130.0, 0.0)], false);
+    let sample = outlines(&[key.clone(), short.clone()]);
+    let other = outlines(&[key, reversed(&short)]);
+    assert!(fit_pieces(&sample, &other, &STRICT).is_none());
+    assert!(fit_pieces(&sample, &other, &SameShape { reversal: true, ..STRICT }).is_some());
+}
+
+/// Review: the pieces pair up as a whole, not each with the first piece it fits.
+#[test]
+fn pieces_pair_up_as_a_whole() {
+    let seg = |y: f64| poly(&[(200.0, y), (210.0, y)], false);
+    let sample = outlines(&[ell(), seg(100.0), seg(100.12)]);
+    let other = outlines(&[ell(), seg(100.05), seg(99.94)]);
+    assert!(fit_pieces(&sample, &other, &STRICT).is_some());
+}
+
+/// Review: pieces that share one centre: a square with a line across its middle matches the square
+/// with the line turned a quarter, rotation allowed.
+#[test]
+fn pieces_round_one_centre_take_the_turn_from_another_piece() {
+    let square = poly(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)], true);
+    let across = poly(&[(30.0, 50.0), (70.0, 50.0)], false);
+    let down = poly(&[(50.0, 30.0), (50.0, 70.0)], false);
+    let any = SameShape { rotation: true, reversal: true, ..STRICT };
+    assert!(fit_pieces(&outlines(&[square.clone(), across]), &outlines(&[square, down]), &any).is_some());
+}

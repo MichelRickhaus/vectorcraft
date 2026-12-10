@@ -128,6 +128,7 @@ fn replace_params(fields: &DialogFields) -> Value {
     }
     p.insert("sample".into(), json!(fields.int("sample").unwrap_or(-1)));
     p.insert("replacement".into(), json!(fields.int("replacement").unwrap_or(-1)));
+    layer_param(fields, &mut p);
     Value::Object(p)
 }
 
@@ -139,6 +140,8 @@ pub(crate) fn open_replace(app: &mut VectorcraftApp) -> Result<Value, String> {
 
 /// Opens Replace on `settings` (a saved search's), else on the settings it last ran with.
 fn open_replace_with(app: &mut VectorcraftApp, settings: Option<Map<String, Value>>) -> Result<Value, String> {
+    // A preview of another dialog may have selected art it made: put it back before reading the selection.
+    crate::addons::dialogs::close_open(app);
     const WHY: &str = "Select the path or compound path whose shape to look for and, above it, the art to put in its place.";
     let st = app.session.active().ok_or("no document")?;
     let d = &st.doc;
@@ -164,6 +167,7 @@ fn open_replace_with(app: &mut VectorcraftApp, settings: Option<Map<String, Valu
     let id = |n: vectorcraft_doc::NodeId| FieldValue::Int(i64::try_from(n.0).unwrap_or(-1));
     fields.set("sample", id(sample));
     fields.set("replacement", id(art));
+    set_layer(app, &mut fields);
     let shown = replace_rows(Some(app));
     crate::addons::dialogs::open(app, &REPLACE_SPEC, fields, move |fields| {
         ParamDialog::new(REPLACE, tl!("Replace Matching Shapes"), Cow::Owned(shown.clone())).previews(true).values(Bind::bound(fields))
@@ -174,6 +178,7 @@ fn open_replace_with(app: &mut VectorcraftApp, settings: Option<Map<String, Valu
 fn params(fields: &DialogFields) -> Value {
     let mut p = form::json_of(&rows(None), fields);
     p.remove("saveAs");
+    layer_param(fields, &mut p);
     p.insert("sample".into(), json!(fields.int("sample").unwrap_or(-1)));
     Value::Object(p)
 }
@@ -185,6 +190,7 @@ pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
 
 /// Opens Select on `settings` (a saved search's), else on the settings it last ran with.
 fn open_with(app: &mut VectorcraftApp, settings: Option<Map<String, Value>>) -> Result<Value, String> {
+    crate::addons::dialogs::close_open(app);
     let st = app.session.active().ok_or("no document")?;
     let sample = match st.selection.objects.as_slice() {
         [one] if is_shape(st.doc.node(*one)) => *one,
@@ -195,10 +201,27 @@ fn open_with(app: &mut VectorcraftApp, settings: Option<Map<String, Value>>) -> 
     values.extend(settings.or_else(|| last(app, "select")).unwrap_or_default());
     let mut fields = form::fields_of(&rows(Some(app)), &values);
     fields.set("sample", FieldValue::Int(i64::try_from(sample.0).unwrap_or(-1)));
+    set_layer(app, &mut fields);
     let shown = rows(Some(app));
     crate::addons::dialogs::open(app, &SPEC, fields, move |fields| {
         ParamDialog::new(COMMAND, tl!("Select Matching Shapes"), Cow::Owned(shown.clone())).previews(true).values(Bind::bound(fields))
     })
+}
+
+/// Keeps in `fields` the layer current as the dialog opens: Current Layer means it in every
+/// preview and on OK, though a preview's selection may make another layer current.
+pub(crate) fn set_layer(app: &VectorcraftApp, fields: &mut DialogFields) {
+    if let Some(l) = app.session.active().and_then(|st| st.current_layer()) {
+        fields.set("layer", FieldValue::Int(i64::try_from(l.0).unwrap_or(-1)));
+    }
+}
+
+/// The command's `layer` from the layer [`set_layer`] kept, in place of the field.
+pub(crate) fn layer_param(fields: &DialogFields, p: &mut Map<String, Value>) {
+    p.remove("layer");
+    if let Some(l) = fields.int("layer").filter(|l| *l >= 0) {
+        p.insert("layer".into(), json!(l));
+    }
 }
 
 /// Whether `node` can be the shape to look for: a path (not a guide) or a compound path.
@@ -221,7 +244,7 @@ pub(crate) fn committed(app: &mut VectorcraftApp, command: &str, fields: &Dialog
         _ => return,
     };
     let mut settings = params.as_object().cloned().unwrap_or_default();
-    for k in ["sample", "replacement", "only", "scaleStrokes"] {
+    for k in ["sample", "replacement", "only", "scaleStrokes", "layer", "pickFrom"] {
         settings.remove(k);
     }
     // The last settings are a convenience: a refusal leaves the old ones.

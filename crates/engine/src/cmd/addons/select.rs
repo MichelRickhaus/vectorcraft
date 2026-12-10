@@ -74,7 +74,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Select Matching Shapes",
             ["Object", "Plug-ins", "Selection Tools"],
             None,
-            "{sample?: id (a path or a compound path; default: the one selected), within?: \"document\" (default) | \"artboard\" (the active one: paths on it, as select.allOnArtboard takes it) | \"layer\" (the current layer) | \"selection\" (the selected objects and what is inside them), scaling?: true (another size, scaled the same both ways), rotation?: false (turned by any angle, clockwise or counter-clockwise), reversal?: true (drawn the other way round), mirror?: false (mirrored: across any line with rotation, else across a horizontal or vertical one), tolerance?: pt 0..100 (0.1; how far each outline may lie from the other, at the found path's size), sameFill?: false (only paths with the sample's fill colour, compared as select.same.fillColor), sameStroke?: false (only paths with the sample's stroke colour and weight), mode?: \"set\" (default) | \"add\" | \"remove\" (from the selection)} select the paths that draw the same outline as the sample, wherever they are: only the outline counts, not its anchors or start point, and open and closed paths differ (also an open path whose ends touch). A path of several pieces (subpaths) or a compound path (its members' pieces together, at most 64) matches one with as many pieces, open and closed alike, when one move, turn, size and mirror, as allowed, lays every piece of the sample over a piece of its own; a compound path is found as a whole, not its members one by one. Paths inside groups are found; guides are not, and hidden and locked ones are left out, as Select All leaves them out. Only the selection changes → {count (the paths that match, the sample among them), selected (how many objects are selected after), sample (its id), skipped (paths and compound paths not compared: more than 64 pieces, or a piece without length)}",
+            "{sample?: id (a path or a compound path; default: the one selected), within?: \"document\" (default) | \"artboard\" (the active one: paths on it, as select.allOnArtboard takes it) | \"layer\" (the current layer, or `layer`) | \"selection\" (the selected objects and what is inside them), layer?: layer id (the layer `within: \"layer\"` means; default: the current one), scaling?: true (another size, scaled the same both ways), rotation?: false (turned by any angle, clockwise or counter-clockwise), reversal?: true (drawn the other way round), mirror?: false (mirrored: across any line with rotation, else across a horizontal or vertical one), tolerance?: pt 0..100 (0.1; how far each outline may lie from the other, at the found path's size), sameFill?: false (only paths with the sample's fill colour, compared as select.same.fillColor), sameStroke?: false (only paths with the sample's stroke colour and weight), mode?: \"set\" (default) | \"add\" | \"remove\" (from the selection)} select the paths that draw the same outline as the sample, wherever they are: only the outline counts, not its anchors or start point, and open and closed paths differ (also an open path whose ends touch). A path of several pieces (subpaths) or a compound path (its members' pieces together, at most 64) matches one with as many pieces, open and closed alike, when one move, turn, size and mirror, as allowed, lays every piece of the sample over a piece of its own; a compound path is found as a whole, not its members one by one. Paths inside groups are found; guides are not, and hidden and locked ones are left out, as Select All leaves them out. Only the selection changes → {count (the paths that match, the sample among them), selected (how many objects are selected after), sample (its id), skipped (paths and compound paths not compared: more than 64 pieces, or a piece without length)}",
             has_doc,
             by_shape
         ),
@@ -83,7 +83,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Replace Matching Shapes",
             ["Object", "Plug-ins", "Selection Tools"],
             None,
-            "{replacement?: id (the art to put in place; default: of the two objects selected, the upper), sample?: id (a path or a compound path; default: of the two objects selected, the lower), within?, scaling?, rotation? (either way, clockwise or counter-clockwise), reversal?, mirror?, tolerance?, sameFill?, sameStroke?: as addon.select.byShape takes them, keep?: false (true: the paths found stay, under their copies), pick?: \"whole\" (default: the replacement as it is) | \"inOrder\" | \"reversed\" | \"random\" | \"randomOnce\" (the replacement must be a group that is not a clipping group; each path found gets one of its members, moved so its centre is where the group's centre was: the members in turn from the top one, in turn from the bottom one, a random one each time, or a random one used only once, so that the paths past the last member are left as they are), seed?: whole number (0; with random and randomOnce, another seed picks other members), keepPaint?: false (true: a copy that is a path takes the fills, strokes and effects of the path it goes on; only its outline is the art's), keepTransparency?: false (true: each copy takes the opacity, blending mode, isolation and knockout of the path it goes on), scale?: percent 1..10000 (100; each copy scaled by that much more, about the art's centre), angle?: degrees -360..360 (0; each copy turned by that much more, counter-clockwise as the art lies over the sample, about its centre), placeAt?: \"shape\" (default: each copy laid over its path as the art lies over the sample) | \"anchors\" (a copy on each anchor) | \"firstAnchor\" | \"lastAnchor\" | \"handles\" (a copy on the end of each handle drawn out of its anchor; a path without one gets none and stays; on a point the art's centre is on it at its own size, turned so that its horizontal runs the way the path runs there: along the curve at a smooth anchor, across the line halving the corner at a corner, along the handle at a handle's end), only?: [object ids] (replace only the paths found among these; the others stay as they are; with none of them found it is an error), findOnly?: false (true: change nothing and select the paths that would get copies; ids lists them), scaleStrokes?: the Scale Strokes & Effects preference} put a copy of the replacement on each other path that draws the sample's shape, as addon.select.byShape finds them, laid over it as the sample is laid over that path (moved, and turned, scaled or mirrored as the match allows), in that path's place in the stacking order, as one undo step. The sample and the replacement stay as they are, as do paths inside the replacement; the copies are selected. With no other path of that shape it is an error → {count, ids, sample, skipped}",
+            "{replacement?: id (the art to put in place; default: of the two objects selected, the upper), sample?: id (a path or a compound path; default: of the two objects selected, the lower), within?, layer?, scaling?, rotation? (either way, clockwise or counter-clockwise), reversal?, mirror?, tolerance?, sameFill?, sameStroke?: as addon.select.byShape takes them, keep?: false (true: the paths found stay, under their copies), pick?: \"whole\" (default: the replacement as it is) | \"inOrder\" | \"reversed\" | \"random\" | \"randomOnce\" (the replacement must be a group that is not a clipping group; each path found gets one of its members, moved so its centre is where the group's centre was: the members in turn from the top one, in turn from the bottom one, a random one each time, or a random one used only once, so that the paths past the last member are left as they are), seed?: whole number (0; with random and randomOnce, another seed picks other members), pickFrom?: whole number (0; the first copy takes the pick that position would take, so a run on one match at a time goes on where the last stopped, the result's pickNext), keepPaint?: false (true: a copy that is a path takes the fills, strokes and effects of the path it goes on; only its outline is the art's), keepTransparency?: false (true: each copy takes the opacity, blending mode, isolation and knockout of the path it goes on), scale?: percent 1..10000 (100; each copy scaled by that much more, about the art's centre), angle?: degrees -360..360 (0; each copy turned by that much more, counter-clockwise as the art lies over the sample, about its centre), placeAt?: \"shape\" (default: each copy laid over its path as the art lies over the sample) | \"anchors\" (a copy on each anchor) | \"firstAnchor\" | \"lastAnchor\" | \"handles\" (a copy on the end of each handle drawn out of its anchor; a path without one gets none and stays; on a point the art's centre is on it at its own size, turned so that its horizontal runs the way the path runs there: along the curve at a smooth anchor, across the line halving the corner at a corner, along the handle at a handle's end), only?: [object ids] (replace only the paths found among these; the others stay as they are; with none of them found it is an error), findOnly?: false (true: change nothing and select the paths that would get copies; ids lists them), scaleStrokes?: the Scale Strokes & Effects preference, corners?: the Scale Corners preference, patterns?: the Transform Pattern Tiles preference} put a copy of the replacement on each other path or compound path that draws the sample's shape, as addon.select.byShape finds them, laid over it as the sample is laid over that path (moved, and turned, scaled or mirrored as the match allows), in that path's place in the stacking order, as one undo step. The sample and the replacement stay as they are, as do paths inside the replacement, objects that hold the sample or the replacement, and clipping paths (art in a clipping path's place would clip, not show); copies on points go on every piece, the first anchor being the first piece's and the last the last piece's; findOnly selects the paths the same plan puts copies on. The copies are selected. With no other path of that shape it is an error → {count, ids, sample, skipped, pickNext (the pick position after the last copy)}",
             has_doc,
             replace_by_shape
         ),
@@ -110,7 +110,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Find Objects",
             ["Object", "Plug-ins", "Selection Tools"],
             None,
-            "{within?: \"document\" (default) | \"artboard\" | \"layer\" | \"selection\" (as addon.select.byShape takes it), kind?: \"any\" (default: every kind but groups) | \"path\" | \"compoundPath\" | \"group\" | \"text\" | \"image\" | \"symbol\" | \"blend\" | \"envelope\" | \"mesh\" | \"placed\", closed?: bool (true: paths and compound paths whose every piece is closed; false: those with an open piece), anchors?: [min, max] (anchor points of a path or compound path; either may be null for no limit), length?: [min, max] (pt, a path's or compound path's length), width?: [min, max] (pt, geometric bounds), height?: [min, max], opacity?: [min, max] (percent), blend?: blend mode name (Normal, Multiply…), name?: text (the object's name contains it, ignoring case), effects?: bool (with or without live effects), clipped?: bool (inside a clipping group or not), mode?: \"set\" (default) | \"add\" | \"remove\"} select the objects that meet every criterion given, among those Select All takes and the objects inside groups and layers; a compound path counts as one object, not its members. A criterion an object has no value for (the anchors of text) leaves it out. With kind any, groups are not found themselves, only what is inside them; with kind group, a group inside another one found is left out. Only the selection changes → {count (the objects found), selected (how many are selected after)}",
+            "{within?: \"document\" (default) | \"artboard\" | \"layer\" | \"selection\" (as addon.select.byShape takes it), layer?: layer id (as addon.select.byShape takes it), kind?: \"any\" (default: every kind but groups) | \"path\" | \"compoundPath\" | \"group\" | \"text\" | \"image\" | \"symbol\" | \"blend\" | \"envelope\" | \"mesh\" | \"placed\", closed?: bool (true: paths and compound paths whose every piece is closed; false: those with an open piece), anchors?: [min, max] (anchor points of a path or compound path; either may be null for no limit), length?: [min, max] (pt, a path's or compound path's length), width?: [min, max] (pt, geometric bounds), height?: [min, max], opacity?: [min, max] (percent), blend?: blend mode name (Normal, Multiply…), name?: text (the object's name contains it, ignoring case), effects?: bool (with or without live effects), clipped?: bool (inside a clipping group or not), mode?: \"set\" (default) | \"add\" | \"remove\"} select the objects that meet every criterion given, among those Select All takes and the objects inside groups and layers; a compound path counts as one object, not its members. A criterion an object has no value for (the anchors of text) leaves it out. With kind any, groups are not found themselves, only what is inside them; with kind group, a group inside another one found is left out. Only the selection changes → {count (the objects found), selected (how many are selected after)}",
             has_doc,
             find
         ),
@@ -182,6 +182,17 @@ fn subpaths(n: &Node) -> Option<Vec<&craft_geom::SubPath>> {
     }
 }
 
+/// `layer`: the layer `within: "layer"` means; `None` (absent or null) for the current one. A
+/// dialog passes the layer that was current when it opened, so its previews and OK agree.
+fn layer_param(s: &Session, p: &Value, cmd: &str) -> Result<Option<NodeId>> {
+    let Some(v) = p.get("layer").filter(|v| !v.is_null()) else { return Ok(None) };
+    let id = v.as_u64().map(NodeId).ok_or_else(|| bad(cmd, "`layer` must be a layer id"))?;
+    if !s.doc()?.doc.layers.iter().any(|l| l.id == id) {
+        return Err(bad(cmd, format!("no layer {}", id.0)));
+    }
+    Ok(Some(id))
+}
+
 /// A `[min, max]` criterion: absent or null is none; either end may be null for no limit.
 fn range_param(p: &Value, key: &str, cmd: &str) -> Result<Option<(f64, f64)>> {
     let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
@@ -198,6 +209,7 @@ fn range_param(p: &Value, key: &str, cmd: &str) -> Result<Option<(f64, f64)>> {
 /// `addon.select.find`: select the objects that meet every criterion given.
 fn find(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "addon.select.find";
+    let cmd = C;
     let within = text_param(p, "within", C)?.unwrap_or("document");
     if !SHAPE_SCOPES.contains(&within) {
         return Err(bad(C, "`within` must be document, artboard, layer or selection"));
@@ -234,7 +246,7 @@ fn find(s: &mut Session, p: &Value) -> Result<Value> {
     let symbols = d.symbol_boxes();
     let board =
         st.active_artboard.or(d.opened_artboard).and_then(|id| d.artboards.iter().find(|a| a.id == id)).or(d.artboards.first()).map(|a| a.rect);
-    let layer = st.current_layer();
+    let layer = layer_param(s, p, cmd)?.or_else(|| st.current_layer());
     let selected: HashSet<NodeId> = st.selection.objects.iter().copied().collect();
     let inside = |id: NodeId| match within {
         "artboard" => board.is_some_and(|r| d.node(id).is_some_and(|n| on_artboard(n, &symbols, r))),
@@ -261,7 +273,11 @@ fn find(s: &mut Session, p: &Value) -> Result<Value> {
             && (length.is_none() || in_range(length, long()))
             && in_range(width, b.map(|b| b.width()))
             && in_range(height, b.map(|b| b.height()))
-            && in_range(opacity, Some(f64::from(n.opacity) * 100.0))
+            // Opacity is kept as a 32-bit fraction: compare in percent at that precision.
+            && opacity.is_none_or(|(lo, hi)| {
+                let v = f64::from(n.opacity) * 100.0;
+                v >= lo - 1e-4 && v <= hi + 1e-4
+            })
             && blend.is_none_or(|m| n.blend == m)
             && name.as_ref().is_none_or(|want| n.name.as_ref().is_some_and(|have| have.to_lowercase().contains(want.as_str())))
             && effects.is_none_or(|want| n.appearance.effects.is_empty() != want)
@@ -517,7 +533,7 @@ fn matching(s: &Session, p: &Value, default_sample: Option<NodeId>, cmd: &str) -
     let symbols = d.symbol_boxes();
     let board =
         st.active_artboard.or(d.opened_artboard).and_then(|id| d.artboards.iter().find(|a| a.id == id)).or(d.artboards.first()).map(|a| a.rect);
-    let layer = st.current_layer();
+    let layer = layer_param(s, p, cmd)?.or_else(|| st.current_layer());
     let selected: HashSet<NodeId> = st.selection.objects.iter().copied().collect();
     let inside = |id: NodeId| match within {
         "artboard" => board.is_some_and(|r| d.node(id).is_some_and(|n| on_artboard(n, &symbols, r))),
@@ -571,9 +587,10 @@ fn step(s: &mut Session, p: &Value) -> Result<Value> {
     let st = s.doc()?;
     let locks = st.doc.locked_artboards();
     let mut ids: Vec<NodeId> = Vec::new();
+    let mut seen: HashSet<NodeId> = HashSet::with_capacity(listed.len());
     for v in listed {
         let id = NodeId(v.as_u64().ok_or_else(|| bad(C, "`ids` must be an array of object ids"))?);
-        if !ids.contains(&id) && st.doc.node(id).is_some() && is_selectable(&st.doc, st.isolation, &locks, id) {
+        if seen.insert(id) && st.doc.node(id).is_some() && is_selectable(&st.doc, st.isolation, &locks, id) {
             ids.push(id);
         }
     }
@@ -646,6 +663,7 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "`pick` must be whole, inOrder, reversed, random or randomOnce"));
     }
     let seed = super::super::menucmds::whole_or(p, "seed", 0, C)?;
+    let pick_from = usize::try_from(super::super::menucmds::whole_or(p, "pickFrom", 0, C)?).unwrap_or(usize::MAX);
     let keep_paint = switch_or(p, "keepPaint", false, C)?;
     let find_only = switch_or(p, "findOnly", false, C)?;
     let keep_transparency = switch_or(p, "keepTransparency", false, C)?;
@@ -666,9 +684,23 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "the replacement must be other art than the sample"));
     }
     let d = &s.doc()?.doc;
-    // The sample stays, as do paths inside the replacement art.
-    let places: Vec<(NodeId, Affine)> =
-        m.found.into_iter().filter(|(id, _)| *id != m.sample && !d.ancestry(*id).is_some_and(|up| up.contains(&replacement))).collect();
+    // The sample stays, as do paths inside the replacement art and objects that hold the sample or
+    // the art (removing them would remove it). A clipping path stays too: art put in its slot would
+    // clip, not show.
+    let holds = |id: NodeId, inner: NodeId| d.ancestry(inner).is_some_and(|up| up.contains(&id));
+    let masks = clip_masks(d);
+    let places: Vec<(NodeId, Affine)> = m
+        .found
+        .into_iter()
+        .filter(|(id, _)| {
+            *id != m.sample
+                && !holds(replacement, *id)
+                && !holds(*id, replacement)
+                && !holds(*id, m.sample)
+                && !masks.contains(id)
+                && !matches!(d.node(*id).map(|n| &n.kind), Some(NodeKind::Path { clipping: true, .. }))
+        })
+        .collect();
     if places.is_empty() {
         return Err(bad(C, "no other path draws the sample's shape"));
     }
@@ -684,14 +716,11 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
         }
         None => places,
     };
-    if find_only {
-        let ids: Vec<NodeId> = places.iter().map(|(id, _)| *id).collect();
-        s.select(|_, sel| sel.set(ids.clone()))?;
-        return Ok(json!({ "count": ids.len(), "ids": ids.iter().map(|i| i.0).collect::<Vec<_>>(), "sample": m.sample.0, "skipped": m.skipped }));
-    }
     // Each place with the art put there: the whole replacement, or one member of it moved so its
     // centre is where the group's was; with each member used once, the places past the last get none.
     let mut placed: Vec<(NodeId, Affine, Option<Node>)> = Vec::with_capacity(places.len());
+    // Where the member picks stop: `pickFrom` for the next run to go on from.
+    let mut pick_next = pick_from;
     let symbols = d.symbol_boxes();
     let art_centre = d.node(replacement).and_then(|n| n.geometric_bounds_with(&symbols)).map(|b| b.center());
     // The extra scale and turn, about the art's centre, before the art is laid over each path.
@@ -709,8 +738,15 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
         let c = art_centre.unwrap_or_default().to_vec2();
         let mut out = vec![];
         for (id, _) in &places {
-            let Some(sp) = d.node(*id).and_then(|n| n.path_data()).and_then(|pd| pd.subpaths.first()) else { continue };
-            for (at, dir) in points_on(sp, place_at) {
+            // Every piece of a path or compound path, in order: the first anchor is the first piece's
+            // first, the last the last piece's last.
+            let Some(pieces) = d.node(*id).and_then(subpaths) else { continue };
+            let points: Vec<(Point, craft_geom::Vec2)> = match place_at {
+                "firstAnchor" => pieces.first().map(|sp| points_on(sp, place_at)).unwrap_or_default(),
+                "lastAnchor" => pieces.last().map(|sp| points_on(sp, place_at)).unwrap_or_default(),
+                _ => pieces.iter().flat_map(|sp| points_on(sp, place_at)).collect(),
+            };
+            for (at, dir) in points {
                 out.push((*id, Affine::translate(at.to_vec2()) * Affine::rotate(dir.atan2()) * Affine::translate(-c)));
             }
         }
@@ -730,7 +766,15 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
         let mut rng = vectorcraft_color::recolor::Rng::new(seed);
         let mut once: Vec<usize> = (0..count).collect();
         rng.shuffle(&mut once);
-        for (k, (id, fit)) in places.iter().enumerate() {
+        // Going on from an earlier run: the random picks it drew are drawn again first.
+        if pick == "random" {
+            for _ in 0..pick_from.min(1_000_000) {
+                rng.next_u64();
+            }
+        }
+        for (j, (id, fit)) in places.iter().enumerate() {
+            let k = pick_from.saturating_add(j);
+            pick_next = k.saturating_add(1);
             // Children run bottom first; "in order" starts at the top member.
             let i = match pick {
                 "inOrder" => Some(count - 1 - k % count),
@@ -749,7 +793,22 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
     if placed.iter().all(|(_, _, art)| art.is_none()) {
         return Err(bad(C, "the paths found have no point to put a copy on"));
     }
-    let q = json!({ "strokes": strokes });
+    // Found only: the paths that would get a copy, from the same plan the replacement uses.
+    if find_only {
+        let mut ids: Vec<NodeId> = vec![];
+        for (id, _, art) in &placed {
+            if art.is_some() && ids.last() != Some(id) && !ids.contains(id) {
+                ids.push(*id);
+            }
+        }
+        s.select(|_, sel| sel.set(ids.clone()))?;
+        return Ok(
+            json!({ "count": ids.len(), "ids": ids.iter().map(|i| i.0).collect::<Vec<_>>(), "sample": m.sample.0, "skipped": m.skipped, "pickNext": pick_next }),
+        );
+    }
+    // The caller's (or a replay's) `patterns` and `corners`, with strokes as resolved.
+    let mut q = p.clone();
+    q["strokes"] = json!(strokes);
     let mut sc = scaling(s, &q);
     sc.patterns = transform_patterns(s, &q, &[replacement])?;
     let ids = s.edit("Replace Matching Shapes", |d, sel| {
@@ -783,7 +842,25 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
         sel.set(out.iter().copied());
         Ok(out)
     })?;
-    Ok(json!({ "count": ids.len(), "ids": ids.iter().map(|i| i.0).collect::<Vec<_>>(), "sample": m.sample.0, "skipped": m.skipped }))
+    Ok(
+        json!({ "count": ids.len(), "ids": ids.iter().map(|i| i.0).collect::<Vec<_>>(), "sample": m.sample.0, "skipped": m.skipped, "pickNext": pick_next }),
+    )
+}
+
+/// The clipping paths of `d`: the first object of each clip group or clipped layer, with what is
+/// inside it (the members of a compound clipping path).
+fn clip_masks(d: &vectorcraft_doc::Document) -> HashSet<NodeId> {
+    let mut masks = HashSet::new();
+    d.walk(|n| {
+        if n.clips()
+            && let Some(first) = n.children().and_then(|c| c.first())
+        {
+            first.walk(&mut |m| {
+                masks.insert(m.id);
+            });
+        }
+    });
+    masks
 }
 
 /// The points of `sp` that copies go on for `place_at` (see [`PLACES`]), each with the direction
@@ -805,8 +882,11 @@ fn points_on(sp: &craft_geom::SubPath, place_at: &str) -> Vec<(Point, craft_geom
         } else {
             None
         };
-        let h = a[i].h_out - a[i].p;
-        unit(if h.hypot() > 1e-9 { h } else { next.map_or(craft_geom::Vec2::ZERO, |b| b.p - a[i].p) })
+        // The first control point of the segment that differs from the anchor: the handle, else the
+        // next anchor's incoming handle, else the next anchor (a straight segment).
+        let p = a[i].p;
+        let v = [Some(a[i].h_out), next.map(|b| b.h_in), next.map(|b| b.p)].into_iter().flatten().map(|q| q - p).find(|v| v.hypot() > 1e-9);
+        unit(v.unwrap_or(craft_geom::Vec2::ZERO))
     };
     let into = |i: usize| {
         let prev = if i > 0 {
@@ -816,8 +896,9 @@ fn points_on(sp: &craft_geom::SubPath, place_at: &str) -> Vec<(Point, craft_geom
         } else {
             None
         };
-        let h = a[i].p - a[i].h_in;
-        unit(if h.hypot() > 1e-9 { h } else { prev.map_or(craft_geom::Vec2::ZERO, |b| a[i].p - b.p) })
+        let p = a[i].p;
+        let v = [Some(a[i].h_in), prev.map(|b| b.h_out), prev.map(|b| b.p)].into_iter().flatten().map(|q| p - q).find(|v| v.hypot() > 1e-9);
+        unit(v.unwrap_or(craft_geom::Vec2::ZERO))
     };
     let along = |i: usize| {
         let both = out(i) + into(i);

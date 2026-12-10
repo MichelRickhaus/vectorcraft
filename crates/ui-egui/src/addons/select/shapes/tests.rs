@@ -235,3 +235,27 @@ fn a_compound_path_opens_the_dialog_and_finds_its_copy() {
         v
     });
 }
+
+/// Review: opening Select Matching Shapes while Replace previews puts the preview back first, so
+/// the new dialog never takes a preview's copy, gone once the preview ends, as its shape.
+#[test]
+fn another_dialog_does_not_take_a_previews_copy_as_its_shape() {
+    let (mut app, [a, _, _]) = app();
+    let art = NodeId(app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap());
+    app.run("select.set", json!({"ids": [a.0, art.0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Replace Matching Shapes…");
+    host::frame(&mut app);
+    let copies = selected(&app);
+    assert!(!copies.contains(&a), "the preview selects its copies");
+    host::open_item(&mut app, "Selection Tools", "Select Matching Shapes…");
+    host::frame(&mut app);
+    // The preview is gone and its copies with it; the selection is the two objects again, which
+    // Select Matching Shapes refuses rather than taking a copy that no longer exists.
+    let d = &app.session.doc().unwrap().doc;
+    assert!(copies.iter().all(|c| d.node(*c).is_none() || *c == a || *c == art));
+    if let Some(sample) =
+        app.dialogs().unwrap().with(|h| h.open_dialogs().first().map(|o| o.id)).and_then(|id| host::read(&app, id, |f| f.int("sample")))
+    {
+        assert!(app.session.doc().unwrap().doc.node(NodeId(sample as u64)).is_some(), "the shape exists");
+    }
+}

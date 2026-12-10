@@ -56,3 +56,25 @@ fn the_dialog_previews_what_its_criteria_find() {
     assert_eq!(selected(&app), vec![line], "To alone: at most 2 anchor points");
     assert_eq!(app.session.doc().unwrap().history.undo.len(), undo, "only the selection changed");
 }
+
+/// Review: Current Layer means the layer current when the dialog opened, in every preview and on
+/// OK, though a preview's selection makes another layer current.
+#[test]
+fn current_layer_is_the_one_current_when_the_dialog_opened() {
+    let mut app = crate::testing::windowed(VectorcraftApp::new(Session::new(), Default::default()));
+    app.run("file.new", json!({"width": 400, "height": 300})).unwrap();
+    let id = |v: serde_json::Value| NodeId(v["id"].as_u64().unwrap());
+    let a = id(app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 10, "height": 10})).unwrap());
+    app.run("layer.new", json!({})).unwrap();
+    id(app.run("shape.rectangle", json!({"x": 100, "y": 10, "width": 10, "height": 10})).unwrap());
+    app.run("select.set", json!({"ids": [a.0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Find Objects…");
+    let d = host::dialog_id(&app);
+    host::frame(&mut app);
+    host::set(&app, d, "within", json!("layer"));
+    host::frame(&mut app);
+    assert_eq!(selected(&app), vec![a], "the preview");
+    assert!(host::confirm(&app, d));
+    host::frame(&mut app);
+    assert_eq!(selected(&app), vec![a], "OK keeps what the preview showed");
+}

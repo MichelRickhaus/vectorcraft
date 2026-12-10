@@ -27,6 +27,8 @@ struct Stepping {
     document: u64,
     ids: Vec<NodeId>,
     replace: Option<Value>,
+    /// Where Replace This Match's member picks go on (`pickFrom`).
+    pick_from: u64,
 }
 
 fn key() -> egui::Id {
@@ -60,7 +62,7 @@ fn kept(app: &VectorcraftApp) -> Option<Stepping> {
 fn list(app: &VectorcraftApp) -> Option<Stepping> {
     let st = app.session.active()?;
     if st.selection.objects.len() >= 2 {
-        return Some(Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: None });
+        return Some(Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: None, pick_from: 0 });
     }
     kept(app)
 }
@@ -75,7 +77,7 @@ pub(crate) fn run(app: &mut VectorcraftApp, back: bool) -> Result<Value, String>
 /// Replace This Match replaces each with `replace`, its params.
 pub(crate) fn start(app: &mut VectorcraftApp, replace: Value) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
-    let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace) };
+    let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0 };
     go(app, stepping, false)
 }
 
@@ -88,8 +90,13 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     let i = k.ids.iter().position(|id| *id == current).ok_or("no match selected")?;
     let mut p = k.replace.clone().unwrap_or_default();
     p["only"] = json!([current.0]);
+    p["pickFrom"] = json!(k.pick_from);
     let r = app.run(super::shapes::REPLACE, p)?;
+    k.pick_from = r["pickNext"].as_u64().unwrap_or(k.pick_from);
     k.ids.remove(i);
+    // Matches deleted since are no longer counted (the one replaced among them, unless kept).
+    let i = k.ids[..i].iter().filter(|id| exists(app, **id)).count();
+    k.ids.retain(|id| exists(app, *id));
     if k.ids.is_empty() {
         if let Some(ctx) = app.ui_ctx.clone() {
             ctx.data_mut(|d| d.remove::<Stepping>(key()));
@@ -104,6 +111,11 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     let r = app.run("addon.select.step", json!({ "ids": rotated.iter().map(|i| i.0).collect::<Vec<_>>(), "direction": "next" }))?;
     show(app, k, &r, i + 1, n);
     Ok(r)
+}
+
+/// Whether object `id` is still in the active document.
+fn exists(app: &VectorcraftApp, id: NodeId) -> bool {
+    app.session.active().is_some_and(|st| st.doc.node(id).is_some())
 }
 
 /// Steps through `stepping` with `addon.select.step` and keeps it.

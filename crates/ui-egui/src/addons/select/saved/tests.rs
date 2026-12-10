@@ -105,3 +105,14 @@ fn replace_keeps_one_match_at_a_time_and_its_saved_search_opens_replace() {
     host::cancel(&app, id);
     host::frame(&mut app);
 }
+
+/// Review: every search Save Settings As keeps (up to 20) shows in the menus.
+#[test]
+fn every_saved_search_shows_in_the_menus() {
+    let (mut app, _) = app();
+    for i in 0..20 {
+        app.run("addon.select.saveShapeSearch", json!({"kind": "select", "name": format!("S{i}"), "settings": {}})).unwrap();
+    }
+    assert_eq!(shown(&app, &["Saved Shape Searches"]).len(), 20);
+    assert_eq!(shown(&app, &["Saved Shape Searches", "Delete Saved Shape Search"]).len(), 20);
+}

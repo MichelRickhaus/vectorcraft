@@ -19844,6 +19844,20 @@ that run it: the first step takes the selection (several objects, as Select Matc
 which is kept while one of them is selected; each step brings the object to the middle of the active view without
 changing the zoom and puts "Match n of N" in the status bar.
 
+`addon.select.byShape`, `addon.select.replaceByShape` and `addon.select.find` take `layer` (a layer id): the layer
+`within: "layer"` means, the current one by default. Their desktop dialogs pass the layer that was current when they
+opened, so every preview and OK search the same layer.
+
+`addon.select.replaceByShape` leaves alone a match that holds the sample or the replacement (removing it would remove
+them) and clipping paths (art in a clipping path's place would clip, not show). With `placeAt` other than `shape`,
+copies go on every piece of a path or compound path, the first anchor being the first piece's and the last the last
+piece's; at an anchor whose handle is collapsed, a copy is turned along the segment's next control point. `findOnly`
+selects the paths the same plan puts copies on. `pickFrom` (whole number, default 0) makes the first copy take the
+member pick that position would take, and the result's `pickNext` is the position after the last copy: Replace This
+Match passes it on, so one match at a time takes the members as replacing them all at once does. `corners` and
+`patterns` (the Scale Corners and Transform Pattern Tiles preferences by default) are taken as given, as a replay
+passes them.
+
 `addon.select.replaceByShape` takes `only` (object ids: replace only the paths found among them; the others stay as
 they are; with none of them found it is an error) and `findOnly` (true: change nothing and select the paths that would
 get copies, which `ids` lists). Replace Matching Shapes… has a Replace choice: Every Match, or One Match at a Time,
@@ -19863,7 +19877,7 @@ inside groups and layers. A compound path counts as one object, not its members.
   either end may be null for no limit. Anchors and length count for paths and compound paths only.
 - `blend`: a blend mode name. `name`: text the object's name contains, ignoring case. `effects` (true or false):
   with or without live effects. `clipped` (true or false): inside a clipping group or not.
-- `within` and `mode` are as for `addon.select.byShape`.
+- `within`, `layer` and `mode` are as for `addon.select.byShape`.
 
 A criterion an object has no value for (the anchor points of text) leaves it out. Only the selection changes. It
 returns `count` (the objects found) and `selected`. The desktop dialog previews what it finds as the selection; each
@@ -19873,15 +19887,15 @@ Shape searches are kept in the preferences, across launches and through Reset Pr
 `addon.select.shapeSearches {}` lists them: `searches` (`[{name, kind, settings}]` in the order saved; `kind` is
 `select` or `replace`) and `last` (`{select?, replace?}`, the settings each dialog last ran with).
 `addon.select.saveShapeSearch {kind, settings, name?}` saves settings. They are `addon.select.byShape`'s params
-other than `sample`, or for `replace` `addon.select.replaceByShape`'s other than `sample`, `replacement` and `only`
-(`findOnly` included). Each is checked as those commands check it. With `name` (1 to 64 characters after trimming)
+other than `sample` and `layer`, or for `replace` `addon.select.replaceByShape`'s other than `sample`, `replacement`,
+`only`, `layer`, `pickFrom`, `scaleStrokes`, `corners` and `patterns` (`findOnly` included). Each is checked as those commands check it. With `name` (1 to 64 characters after trimming)
 the search is saved under that name, replacing one of that name, and at most 20 are kept. Without a name, the
 settings become that kind's last ones. `addon.select.deleteShapeSearch {name}` deletes one. Plug-ins may list the
 searches but not save or delete them. In the desktop app, Select and Replace Matching Shapes open on their last
 settings and save them on OK. Their Save Settings As field also saves them under the name typed. Object › Plug-ins ›
-Selection Tools › Saved Shape Searches lists the saved searches (UI commands `addon.select.savedSearch1`…`10`): one
+Selection Tools › Saved Shape Searches lists the saved searches (UI commands `addon.select.savedSearch1`…`20`): one
 opens its dialog on its settings, with the selection as that dialog needs it. Its Delete Saved Shape Search submenu
-(`addon.select.deleteSavedSearch1`…`10`) deletes one. Slots without a search are left out.
+(`addon.select.deleteSavedSearch1`…`20`) deletes one. Slots without a search are left out.
 
 ```json
 {"name":"run_command","arguments":{"command":"addon.select.step","params":{"ids":[12,15,19],"direction":"next"}}}

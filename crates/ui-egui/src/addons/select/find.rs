@@ -144,6 +144,7 @@ fn params(fields: &DialogFields) -> Value {
     if let Some(n) = values.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()) {
         p.insert("name".into(), json!(n));
     }
+    super::shapes::layer_param(fields, &mut p);
     Value::Object(p)
 }
 
@@ -152,8 +153,10 @@ pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     if app.session.active().is_none() {
         return Err("no document".into());
     }
+    crate::addons::dialogs::close_open(app);
     let opening = json!({"within": "document", "kind": "any", "closed": "either", "blend": "any", "name": "", "effects": "either", "clipped": "either", "mode": "set"});
-    let fields = form::fields_of(&rows(Some(app)), opening.as_object().ok_or("no defaults")?);
+    let mut fields = form::fields_of(&rows(Some(app)), opening.as_object().ok_or("no defaults")?);
+    super::shapes::set_layer(app, &mut fields);
     let shown = rows(Some(app));
     crate::addons::dialogs::open(app, &SPEC, fields, move |fields| {
         ParamDialog::new(COMMAND, tl!("Find Objects"), Cow::Owned(shown.clone())).previews(true).values(Bind::bound(fields))

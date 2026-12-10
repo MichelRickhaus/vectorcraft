@@ -1266,3 +1266,178 @@ fn find_objects_selects_what_meets_every_criterion() {
         assert!(e.contains(why), "{p}: {e}");
     }
 }
+
+fn id_of(v: Value) -> NodeId {
+    NodeId(v["id"].as_u64().unwrap())
+}
+
+/// Review: an object at 10 % opacity is found by opacity [10, 10], though it keeps 0.1 as a
+/// 32-bit number.
+#[test]
+fn find_objects_takes_an_opacity_at_the_ends_of_the_range() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let a = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    s.execute("transparency.set", &json!({"ids": [a.0], "opacity": 10})).unwrap();
+    s.execute("addon.select.find", &json!({"opacity": [10, 10]})).unwrap();
+    assert_eq!(s.doc().unwrap().selection.objects, vec![a]);
+}
+
+/// Review: Replace leaves alone a match that holds the replacement art, which removing it would
+/// remove; the art stays.
+#[test]
+fn replace_leaves_a_match_that_holds_the_replacement() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let sample = ring(&mut s, 10.0, 10.0, 1.0);
+    let other = ring(&mut s, 100.0, 10.0, 1.0);
+    let third = ring(&mut s, 200.0, 10.0, 1.0);
+    let inner = s.doc().unwrap().doc.node(other).unwrap().children().unwrap()[0].id;
+    let r = s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": inner.0})).unwrap();
+    assert_eq!(r["count"], json!(1), "only the third ring: {r}");
+    let d = &s.doc().unwrap().doc;
+    assert!(d.node(inner).is_some() && d.node(other).is_some() && d.node(third).is_none());
+}
+
+/// Review: a clipping path that matches is not replaced: art in its place would clip, not show.
+#[test]
+fn replace_leaves_clipping_paths() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    // Art that is not a square, under a square clipping path.
+    let art = rect(&mut s, 100.0, 10.0, 60.0, 40.0);
+    let clip = rect(&mut s, 110.0, 20.0, 20.0, 20.0);
+    s.execute("select.set", &json!({"ids": [art.0, clip.0]})).unwrap();
+    s.execute("object.clippingMask.make", &json!({})).unwrap();
+    let plain = rect(&mut s, 300.0, 10.0, 20.0, 20.0);
+    let dot = s.execute("shape.ellipse", &json!({"x": 10, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    let r = s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": dot})).unwrap();
+    assert_eq!(r["count"], json!(1), "{r}");
+    let d = &s.doc().unwrap().doc;
+    assert!(d.node(clip).is_some() && d.node(plain).is_none());
+}
+
+/// Review: findOnly lists only the paths the replacement would put copies on: on handles, a
+/// straight line without handles gets none.
+#[test]
+fn find_only_lists_the_paths_that_get_copies() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let line = |s: &mut Session, y: f64, handles: bool| {
+        let (o, i) = if handles { (json!([30, y]), json!([70, y])) } else { (json!([0, y]), json!([100, y])) };
+        id_of(s.execute("path.create", &json!({"anchors": [{"x": 0, "y": y, "out": o}, {"x": 100, "y": y, "in": i}]})).unwrap())
+    };
+    let sample = line(&mut s, 10.0, false);
+    let _bare = line(&mut s, 50.0, false);
+    let handled = line(&mut s, 90.0, true);
+    let dot = rect(&mut s, 10.0, 300.0, 4.0, 4.0);
+    let r = s
+        .execute(
+            "addon.select.replaceByShape",
+            &json!({"sample": sample.0, "replacement": dot.0, "placeAt": "handles", "findOnly": true, "scaling": false}),
+        )
+        .unwrap();
+    assert_eq!(r["ids"], json!([handled.0]), "{r}");
+}
+
+/// Review: copies on points go on every piece of a path of several pieces and of a compound path.
+#[test]
+fn copies_on_points_go_on_every_piece() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let two = |s: &mut Session, x: f64| {
+        id_of(s.execute("path.create", &json!({"anchors": [], "d": format!("M{x} 10 L{} 10 M{x} 50 L{} 80", x + 40.0, x + 30.0)})).unwrap())
+    };
+    let sample = two(&mut s, 10.0);
+    two(&mut s, 200.0);
+    let dot = rect(&mut s, 10.0, 300.0, 4.0, 4.0);
+    let r = s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": dot.0, "placeAt": "anchors"})).unwrap();
+    assert_eq!(r["count"], json!(4), "two anchors on each piece: {r}");
+    // A compound path's pieces too.
+    let a = ring(&mut s, 400.0, 10.0, 1.0);
+    let b = ring(&mut s, 500.0, 10.0, 1.0);
+    let r = s.execute("addon.select.replaceByShape", &json!({"sample": a.0, "replacement": dot.0, "placeAt": "anchors"})).unwrap();
+    let anchors: usize =
+        s.doc().unwrap().doc.node(a).unwrap().children().unwrap().iter().map(|c| c.path_data().unwrap().subpaths[0].anchors.len()).sum();
+    assert_eq!(r["count"], json!(anchors), "{r}");
+    assert!(s.doc().unwrap().doc.node(b).is_none());
+}
+
+/// Review: the copies' corners follow `corners`, as a replay passes it, not only the preference.
+#[test]
+fn replace_takes_corners_as_given() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    rect(&mut s, 100.0, 10.0, 40.0, 40.0);
+    let art = id_of(s.execute("shape.rectangle", &json!({"x": 12, "y": 12, "width": 16, "height": 16, "radius": 4})).unwrap());
+    let radius = |s: &Session, id: NodeId| match s.doc().unwrap().doc.node(id).unwrap().live_shape() {
+        Some(vectorcraft_doc::LiveShape::Rectangle { radii, xf, .. }) => radii[0] * xf.as_coeffs()[0],
+        _ => f64::NAN,
+    };
+    for (corners, want) in [(false, 4.0), (true, 8.0)] {
+        let r =
+            s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": art.0, "keep": true, "corners": corners})).unwrap();
+        let copy = NodeId(r["ids"][0].as_u64().unwrap());
+        assert!((radius(&s, copy) - want).abs() < 1e-6, "corners {corners}: {}", radius(&s, copy));
+        s.execute("edit.undo", &json!({})).unwrap();
+    }
+}
+
+/// Review: one member at a time goes on from `pickFrom`, and says where the next run goes on.
+#[test]
+fn member_picks_go_on_from_pick_from() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let m = [rect(&mut s, 100.0, 10.0, 20.0, 20.0), rect(&mut s, 150.0, 10.0, 20.0, 20.0), rect(&mut s, 200.0, 10.0, 20.0, 20.0)];
+    let a = s.execute("shape.ellipse", &json!({"x": 10, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    let b = s.execute("shape.polygon", &json!({"cx": 30, "cy": 302, "radius": 3, "sides": 3})).unwrap()["id"].as_u64().unwrap();
+    s.execute("select.set", &json!({"ids": [a, b]})).unwrap();
+    s.execute("object.group", &json!({})).unwrap();
+    let group = s.doc().unwrap().selection.objects[0];
+    let kind = |s: &Session, r: &Value| {
+        let id = NodeId(r["ids"][0].as_u64().unwrap());
+        s.doc().unwrap().doc.node(id).unwrap().path_data().unwrap().subpaths[0].anchors.len()
+    };
+    let mut from = 0;
+    let mut seen = vec![];
+    for target in m {
+        let r = s
+            .execute(
+                "addon.select.replaceByShape",
+                &json!({"sample": sample.0, "replacement": group.0, "pick": "inOrder", "only": [target.0], "pickFrom": from}),
+            )
+            .unwrap();
+        seen.push(kind(&s, &r));
+        from = r["pickNext"].as_u64().unwrap() as usize;
+    }
+    // Top member first (the triangle, 3 anchors), then the circle (4), then the triangle again.
+    assert_eq!(seen, vec![3, 4, 3]);
+}
+
+/// Review: `layer` says which layer `within: "layer"` means.
+#[test]
+fn layer_says_which_layer_within_layer_means() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let first_layer = s.doc().unwrap().doc.layers[0].id;
+    let a = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    s.execute("layer.new", &json!({})).unwrap();
+    let b = rect(&mut s, 100.0, 10.0, 20.0, 20.0);
+    s.execute("addon.select.find", &json!({"within": "layer"})).unwrap();
+    assert_eq!(s.doc().unwrap().selection.objects, vec![b], "the current layer by default");
+    s.execute("addon.select.find", &json!({"within": "layer", "layer": first_layer.0})).unwrap();
+    assert_eq!(s.doc().unwrap().selection.objects, vec![a]);
+    assert!(s.execute("addon.select.find", &json!({"within": "layer", "layer": a.0})).is_err());
+}
+
+/// Review: the copy's direction at a collapsed handle comes from the segment's next control point.
+#[test]
+fn a_collapsed_handle_takes_the_direction_of_the_next_control_point() {
+    let mut sp = craft_geom::SubPath::polyline(&[craft_geom::Point::new(0.0, 0.0), craft_geom::Point::new(100.0, 0.0)], false);
+    sp.anchors[1].h_in = craft_geom::Point::new(100.0, 100.0);
+    let (_, dir) = super::points_on(&sp, "firstAnchor")[0];
+    assert!((dir.atan2() - std::f64::consts::FRAC_PI_4).abs() < 1e-9, "{dir:?}");
+}

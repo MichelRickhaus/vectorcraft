@@ -9,7 +9,7 @@ use crate::VectorcraftApp;
 use crate::menus::{Sep, c, sub};
 
 /// The slots that open a saved search, first saved first.
-pub const OPEN_IDS: [&str; 10] = [
+pub const OPEN_IDS: [&str; 20] = [
     "addon.select.savedSearch1",
     "addon.select.savedSearch2",
     "addon.select.savedSearch3",
@@ -20,9 +20,19 @@ pub const OPEN_IDS: [&str; 10] = [
     "addon.select.savedSearch8",
     "addon.select.savedSearch9",
     "addon.select.savedSearch10",
+    "addon.select.savedSearch11",
+    "addon.select.savedSearch12",
+    "addon.select.savedSearch13",
+    "addon.select.savedSearch14",
+    "addon.select.savedSearch15",
+    "addon.select.savedSearch16",
+    "addon.select.savedSearch17",
+    "addon.select.savedSearch18",
+    "addon.select.savedSearch19",
+    "addon.select.savedSearch20",
 ];
 /// The slots that delete one.
-pub const DELETE_IDS: [&str; 10] = [
+pub const DELETE_IDS: [&str; 20] = [
     "addon.select.deleteSavedSearch1",
     "addon.select.deleteSavedSearch2",
     "addon.select.deleteSavedSearch3",
@@ -33,6 +43,16 @@ pub const DELETE_IDS: [&str; 10] = [
     "addon.select.deleteSavedSearch8",
     "addon.select.deleteSavedSearch9",
     "addon.select.deleteSavedSearch10",
+    "addon.select.deleteSavedSearch11",
+    "addon.select.deleteSavedSearch12",
+    "addon.select.deleteSavedSearch13",
+    "addon.select.deleteSavedSearch14",
+    "addon.select.deleteSavedSearch15",
+    "addon.select.deleteSavedSearch16",
+    "addon.select.deleteSavedSearch17",
+    "addon.select.deleteSavedSearch18",
+    "addon.select.deleteSavedSearch19",
+    "addon.select.deleteSavedSearch20",
 ];
 
 /// The menu items.
@@ -50,7 +70,7 @@ pub(crate) fn slot(id: &str) -> Option<(usize, bool)> {
         None => (id.strip_prefix("addon.select.savedSearch")?, false),
     };
     let n: usize = n.parse().ok()?;
-    (1..=10).contains(&n).then_some((n - 1, delete))
+    (1..=OPEN_IDS.len()).contains(&n).then_some((n - 1, delete))
 }
 
 /// The name of the search slot `id` stands for, if there is one.
