@@ -1460,3 +1460,22 @@ fn pick_next_counts_only_copies_that_took_a_member() {
     let r = s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": group.0, "pick": "randomOnce"})).unwrap();
     assert_eq!((r["count"].clone(), r["pickNext"].clone()), (json!(2), json!(2)), "{r}");
 }
+
+/// Review: with randomOnce, once every member has been used, nothing changes and the result says
+/// so (count 0), not an error about points.
+#[test]
+fn random_once_past_the_last_member_changes_nothing() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let other = rect(&mut s, 100.0, 10.0, 20.0, 20.0);
+    let a = s.execute("shape.ellipse", &json!({"x": 10, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    let b = s.execute("shape.ellipse", &json!({"x": 30, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    s.execute("select.set", &json!({"ids": [a, b]})).unwrap();
+    s.execute("object.group", &json!({})).unwrap();
+    let group = s.doc().unwrap().selection.objects[0];
+    let r =
+        s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": group.0, "pick": "randomOnce", "pickFrom": 2})).unwrap();
+    assert_eq!((r["count"].clone(), r["pickNext"].clone()), (json!(0), json!(2)), "{r}");
+    assert!(s.doc().unwrap().doc.node(other).is_some());
+}

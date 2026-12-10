@@ -210,7 +210,8 @@ impl<'a> Near<'a> {
                 last = Some(c);
                 for dx in -1..=1 {
                     for dy in -1..=1 {
-                        cells.entry((c.0 + dx, c.1 + dy)).or_default().push(i);
+                        // Saturating: a far-off point gives a cell key at the end of the range.
+                        cells.entry((c.0.saturating_add(dx), c.1.saturating_add(dy))).or_default().push(i);
                     }
                 }
             }

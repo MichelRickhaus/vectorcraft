@@ -19849,12 +19849,14 @@ changing the zoom and puts "Match n of N" in the status bar.
 opened, so every preview and OK search the same layer.
 
 `addon.select.replaceByShape` leaves alone a match that holds the sample or the replacement (removing it would remove
-them) and clipping paths (art in a clipping path's place would clip, not show). With `placeAt` `anchors` or `handles`,
-copies go on every piece of a path or compound path; `firstAnchor` takes the first piece's first anchor and
+them) and clipping paths (art in a clipping path's place would clip, not show). With `placeAt` `anchors`, copies
+go on every piece of a path or compound path; with `handles`, on every handle drawn out of an anchor in any piece (a
+piece without one gets none); `firstAnchor` takes the first piece's first anchor and
 `lastAnchor` the last piece's last. Where a handle is collapsed, the direction a segment leaves or arrives at an anchor
 comes from the segment's next control point (the other handle, else the other anchor); at a corner a copy is turned
 across the line halving the two directions, as before. `findOnly`
-selects the paths the same plan puts copies on. `pickFrom` (whole number, default 0) makes the first copy take the
+selects the paths the same plan puts copies on. With `randomOnce`, once every member has been used (from `pickFrom`),
+nothing changes and the result has `count` 0 and the selection stays. `pickFrom` (whole number, default 0) makes the first copy take the
 member pick that position would take, and the result's `pickNext` is the position after the last copy that took a member
 (`pickFrom` again when none did: with `pick` `whole`, or with `randomOnce` once every member is used): Replace This
 Match passes it on, so one match at a time takes the members as replacing them all at once does. `corners` and

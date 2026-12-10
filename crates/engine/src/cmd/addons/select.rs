@@ -752,6 +752,8 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
         }
         out
     };
+    // Whether a place got no member because each was used once already.
+    let mut used_up = false;
     if pick == "whole" {
         let n = d.node(replacement).cloned();
         placed.extend(places.iter().map(|(id, fit)| (*id, *fit * extra, n.clone())));
@@ -781,7 +783,10 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
                 "random" => Some((rng.next_u64() % count as u64) as usize),
                 _ => once.get(k).copied(),
             };
-            let Some(member) = i.map(|i| &members[i]) else { continue };
+            let Some(member) = i.map(|i| &members[i]) else {
+                used_up = true;
+                continue;
+            };
             // Only a position that put a copy moves on where the next run starts.
             pick_next = k.saturating_add(1);
             let shift = match (centre, member.geometric_bounds_with(&symbols)) {
@@ -790,6 +795,10 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
             };
             placed.push((*id, *fit * extra * shift, Some((**member).clone())));
         }
+    }
+    // Each member used once already: the paths past the last are left as they are, as documented.
+    if placed.is_empty() && used_up {
+        return Ok(json!({ "count": 0, "ids": [], "sample": m.sample.0, "skipped": m.skipped, "pickNext": pick_next }));
     }
     if placed.iter().all(|(_, _, art)| art.is_none()) {
         return Err(bad(C, "the paths found have no point to put a copy on"));

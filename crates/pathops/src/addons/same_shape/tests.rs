@@ -258,3 +258,12 @@ fn a_detailed_outline_matches_itself_quickly() {
     assert!(matches(&a, &a, STRICT));
     assert!(start.elapsed().as_secs_f64() < 5.0, "{:?}", start.elapsed());
 }
+
+/// Review: a polyline far out (cell keys at the end of the range) is filed without overflowing.
+#[test]
+fn a_far_off_point_files_without_overflow() {
+    let far = craft_geom::Vec2::new(1e300, -1e300);
+    let line = [far, far];
+    let near = super::Near::new(&line, 0.0);
+    assert!(near.within(far, 0.0));
+}
