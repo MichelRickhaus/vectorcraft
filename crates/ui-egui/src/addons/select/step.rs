@@ -29,6 +29,9 @@ struct Stepping {
     replace: Option<Value>,
     /// Where Replace This Match's member picks go on (`pickFrom`).
     pick_from: u64,
+    /// The replacement group's members when the stepping began, while it places one member a time:
+    /// `pick_from` counts picks in that list, so a change to it ends the stepping.
+    members: Vec<NodeId>,
 }
 
 fn key() -> egui::Id {
@@ -62,7 +65,7 @@ fn kept(app: &VectorcraftApp) -> Option<Stepping> {
 fn list(app: &VectorcraftApp) -> Option<Stepping> {
     let st = app.session.active()?;
     if st.selection.objects.len() >= 2 {
-        return Some(Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: None, pick_from: 0 });
+        return Some(Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: None, pick_from: 0, members: vec![] });
     }
     kept(app)
 }
@@ -77,8 +80,20 @@ pub(crate) fn run(app: &mut VectorcraftApp, back: bool) -> Result<Value, String>
 /// Replace This Match replaces each with `replace`, its params.
 pub(crate) fn start(app: &mut VectorcraftApp, replace: Value) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
-    let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0 };
+    let members = members(app, &replace);
+    let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0, members };
     go(app, stepping, false)
+}
+
+/// The members of the replacement group, in order, when `replace` places one member a time; none
+/// with the whole art.
+fn members(app: &VectorcraftApp, replace: &Value) -> Vec<NodeId> {
+    if replace["pick"].as_str().is_none_or(|p| p == "whole") {
+        return vec![];
+    }
+    let Some(id) = replace["replacement"].as_u64().map(NodeId) else { return vec![] };
+    let Some(st) = app.session.active() else { return vec![] };
+    st.doc.node(id).and_then(|n| n.children()).map(|c| c.iter().map(|m| m.id).collect()).unwrap_or_default()
 }
 
 /// Replace This Match: replaces the match selected as Replace Matching Shapes was set, as one undo
@@ -89,6 +104,13 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     let current = app.session.active().and_then(|st| st.selection.objects.first().copied()).ok_or("no document")?;
     let i = k.ids.iter().position(|id| *id == current).ok_or("no match selected")?;
     let mut p = k.replace.clone().unwrap_or_default();
+    // The picks so far count in the members as they were: another set of members ends the stepping.
+    if members(app, &p) != k.members {
+        if let Some(ctx) = app.ui_ctx.clone() {
+            ctx.data_mut(|d| d.remove::<Stepping>(key()));
+        }
+        return Err(tl!("The replacement group changed. Open Replace Matching Shapes again to go on.").to_owned());
+    }
     p["only"] = json!([current.0]);
     p["pickFrom"] = json!(k.pick_from);
     let r = app.run(super::shapes::REPLACE, p)?;

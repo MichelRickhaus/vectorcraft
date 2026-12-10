@@ -145,11 +145,11 @@ fn a_match_deleted_while_stepping_is_left_out() {
     assert_eq!(app.ui.status, "Every match is replaced.");
 }
 
-/// Review: when the group has lost a member since the stepping began, so each member left is used
-/// once already, Replace This Match stops and says so; the match it was on stays, and it does not
-/// claim every match is replaced.
+/// Review: when the replacement group changes while stepping one member a time, the picks so far
+/// no longer say which members were used: Replace This Match ends the stepping and says why,
+/// leaving the match as it is.
 #[test]
-fn used_up_members_stop_the_stepping_and_say_so() {
+fn a_changed_group_ends_the_stepping() {
     let (mut app, [a, b, c]) = app();
     let square = sample(&mut app);
     let dot = app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap();
@@ -164,11 +164,8 @@ fn used_up_members_stop_the_stepping_and_say_so() {
     app.run("edit.clear", json!({})).unwrap();
     app.run("select.set", json!({"ids": first.iter().map(|i| i.0).collect::<Vec<_>>()})).unwrap();
     host::open_item(&mut app, "Selection Tools", "Replace This Match");
-    assert_eq!(app.ui.status, "Match 1 of 1");
-    let second = selected(&app);
-    host::open_item(&mut app, "Selection Tools", "Replace This Match");
-    assert_eq!(app.ui.status, "Every group member is used. The matches left stay as they are.");
+    assert_eq!(app.ui.status, "The replacement group changed. Open Replace Matching Shapes again to go on.");
     let d = &app.session.doc().unwrap().doc;
-    assert!(d.node(second[0]).is_some());
-    assert_eq!([a, b, c].iter().filter(|id| d.node(**id).is_some()).count(), 2);
+    assert!(d.node(first[0]).is_some());
+    assert_eq!([a, b, c].iter().filter(|id| d.node(**id).is_some()).count(), 3);
 }
