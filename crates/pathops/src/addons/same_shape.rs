@@ -172,17 +172,67 @@ fn fit(a: &[Vec2], b: &[Vec2], rotation: bool) -> (f64, f64) {
     if rotation { (cross.atan2(dot), (sq - 2.0 * dot.hypot(cross)).max(0.0)) } else { (0.0, (sq - 2.0 * dot).max(0.0)) }
 }
 
-/// How far the point `p` lies from the polyline `line`.
-fn distance_to(p: Vec2, line: &[Vec2]) -> f64 {
-    let mut best = f64::INFINITY;
-    for w in line.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let ab = b - a;
-        let len2 = ab.hypot2();
-        let t = if len2 > 0.0 { ((p - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
-        best = best.min((a + ab * t - p).hypot());
+/// The distance from `p` to the segment `a`–`b`.
+fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let ab = b - a;
+    let len2 = ab.hypot2();
+    let t = if len2 > 0.0 { ((p - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    (a + ab * t - p).hypot()
+}
+
+/// A polyline's segments by grid cell, to tell whether a point lies within `tol` of it while
+/// looking at the segments near the point only. Cells are at least twice `tol` wide, and each
+/// segment is filed in the cells along it and their neighbours, so the point's own cell holds
+/// every segment within `tol` of it.
+struct Near<'a> {
+    line: &'a [Vec2],
+    cell: f64,
+    cells: std::collections::HashMap<(i64, i64), Vec<usize>>,
+}
+
+impl<'a> Near<'a> {
+    fn new(line: &'a [Vec2], tol: f64) -> Near<'a> {
+        let n = line.len().saturating_sub(1).max(1);
+        let total: f64 = line.windows(2).map(|w| (w[1] - w[0]).hypot()).sum();
+        let cell = (total / n as f64).max(2.0 * tol).max(1e-9);
+        let key = |p: Vec2| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64);
+        let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+        for (i, w) in line.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            // Points at most half a cell apart along the segment.
+            let steps = ((b - a).hypot() / (0.5 * cell)).ceil().clamp(1.0, 1e7) as usize;
+            let mut last = None;
+            for k in 0..=steps {
+                let c = key(a + (b - a) * (k as f64 / steps as f64));
+                if last == Some(c) {
+                    continue;
+                }
+                last = Some(c);
+                for dx in -1..=1 {
+                    for dy in -1..=1 {
+                        cells.entry((c.0 + dx, c.1 + dy)).or_default().push(i);
+                    }
+                }
+            }
+        }
+        for v in cells.values_mut() {
+            v.sort_unstable();
+            v.dedup();
+        }
+        Near { line, cell, cells }
     }
-    best
+
+    /// Whether `p` lies within `tol` (at most half a cell) of the polyline.
+    fn within(&self, p: Vec2, tol: f64) -> bool {
+        let c = ((p.x / self.cell).floor() as i64, (p.y / self.cell).floor() as i64);
+        self.cells.get(&c).is_some_and(|v| v.iter().any(|&i| segment_distance(p, self.line[i], self.line[i + 1]) <= tol))
+    }
+}
+
+/// Whether every point of `pts` lies within `tol` of the polyline `line`.
+fn all_within(pts: impl IntoIterator<Item = Vec2>, line: &[Vec2], tol: f64) -> bool {
+    let near = Near::new(line, tol);
+    pts.into_iter().all(|p| near.within(p, tol))
 }
 
 /// Whether `other` draws the same outline as `sample`, as `opts` allows.
@@ -293,8 +343,8 @@ pub fn fit_shape(sample: &Outline, other: &Outline, opts: &SameShape) -> Option<
     let tol = opts.tolerance * (1.0 + 1e-9) + 1e-9;
     // Points at equal steps, and every corner of each flattened outline: a narrow detour between
     // two steps still shows at its corners.
-    let fits = sample_pts.iter().chain(&sample_line).all(|p| distance_to(*p, &other_line) <= tol)
-        && other_pts.iter().chain(&other_line).all(|p| distance_to(*p, &sample_line) <= tol);
+    let fits = all_within(sample_pts.iter().chain(&sample_line).copied(), &other_line, tol)
+        && all_within(other_pts.iter().chain(&other_line).copied(), &sample_line, tol);
     let mirror = match pr.mirror {
         1 => Affine::scale_non_uniform(-1.0, 1.0),
         2 => Affine::scale_non_uniform(1.0, -1.0),
@@ -322,6 +372,34 @@ fn area2(line: &[Vec2]) -> f64 {
     line.windows(2).map(|w| w[0].x * w[1].y - w[1].x * w[0].y).sum()
 }
 
+/// Whether closed `sample`, laid by `laid`, runs along closed `other` the same way: points at
+/// equal steps along it meet the other's points mostly in increasing order round the outline.
+fn runs_along(sample: &Outline, other: &Outline, laid: Affine) -> bool {
+    const M: usize = 16;
+    let theirs = other.spread(N, 0.0);
+    let index: Vec<usize> = sample
+        .spread(M, 0.0)
+        .into_iter()
+        .map(|p| {
+            let q = laid * p;
+            (0..N).min_by(|&i, &j| theirs[i].distance(q).total_cmp(&theirs[j].distance(q))).unwrap_or(0)
+        })
+        .collect();
+    let (mut ahead, mut back) = (0, 0);
+    for k in 0..M {
+        let d = (index[(k + 1) % M] + N - index[k]) % N;
+        if d == 0 {
+            continue;
+        }
+        if d < N / 2 {
+            ahead += 1;
+        } else {
+            back += 1;
+        }
+    }
+    ahead > back
+}
+
 /// [`lies_over`], and with `reversal` false also drawn the same way: an open outline starting at
 /// the other's start, a closed one turning the same way round.
 fn lies_over_as(sample: &Outline, other: &Outline, laid: Affine, tolerance: f64, reversal: bool) -> bool {
@@ -343,7 +421,11 @@ fn lies_over_as(sample: &Outline, other: &Outline, laid: Affine, tolerance: f64,
     let other_line: Vec<Vec2> = other.line.iter().map(|p| p.to_vec2()).collect();
     if !reversal {
         let same_way = if sample.closed {
-            area2(&sample_line) * area2(&other_line) > 0.0
+            let (a, b) = (area2(&sample_line), area2(&other_line));
+            let small = 1e-6 * other.size.powi(2).max(1e-12);
+            // An outline enclosing no area either way (a bow tie) tells its direction by the order
+            // its points run along the other.
+            if a.abs() > small && b.abs() > small { a * b > 0.0 } else { runs_along(sample, other, laid) }
         } else {
             let (Some(a), Some(b), Some(z)) = (sample_line.first(), other_line.first(), other_line.last()) else { return false };
             (*a - *b).hypot() <= (*a - *z).hypot()
@@ -354,8 +436,8 @@ fn lies_over_as(sample: &Outline, other: &Outline, laid: Affine, tolerance: f64,
     }
     let sample_pts: Vec<Vec2> = sample.spread(CHECK, 0.0).into_iter().map(|p| (laid * p).to_vec2()).collect();
     let other_pts: Vec<Vec2> = other.spread(CHECK, 0.0).into_iter().map(|p| p.to_vec2()).collect();
-    sample_pts.iter().chain(&sample_line).all(|p| distance_to(*p, &other_line) <= tol)
-        && other_pts.iter().chain(&other_line).all(|p| distance_to(*p, &sample_line) <= tol)
+    all_within(sample_pts.iter().chain(&sample_line).copied(), &other_line, tol)
+        && all_within(other_pts.iter().chain(&other_line).copied(), &sample_line, tol)
 }
 
 /// Whether every piece of `sample`, laid by `laid`, lies over a piece of `other` of its own: a

@@ -1441,3 +1441,22 @@ fn a_collapsed_handle_takes_the_direction_of_the_next_control_point() {
     let (_, dir) = super::points_on(&sp, "firstAnchor")[0];
     assert!((dir.atan2() - std::f64::consts::FRAC_PI_4).abs() < 1e-9, "{dir:?}");
 }
+
+/// Review: pickNext moves on only for copies that took a member: with each of two members used
+/// once and four matches, it is 2.
+#[test]
+fn pick_next_counts_only_copies_that_took_a_member() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    for x in [100.0, 150.0, 200.0, 250.0] {
+        rect(&mut s, x, 10.0, 20.0, 20.0);
+    }
+    let a = s.execute("shape.ellipse", &json!({"x": 10, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    let b = s.execute("shape.ellipse", &json!({"x": 30, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    s.execute("select.set", &json!({"ids": [a, b]})).unwrap();
+    s.execute("object.group", &json!({})).unwrap();
+    let group = s.doc().unwrap().selection.objects[0];
+    let r = s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": group.0, "pick": "randomOnce"})).unwrap();
+    assert_eq!((r["count"].clone(), r["pickNext"].clone()), (json!(2), json!(2)), "{r}");
+}

@@ -205,3 +205,56 @@ fn pieces_round_one_centre_take_the_turn_from_another_piece() {
     let any = SameShape { rotation: true, reversal: true, ..STRICT };
     assert!(fit_pieces(&outlines(&[square.clone(), across]), &outlines(&[square, down]), &any).is_some());
 }
+
+/// Review: with reversal off, a closed piece enclosing no area either way (a bow tie) matches
+/// itself, and not itself drawn the other way.
+#[test]
+fn a_bow_tie_tells_its_direction_without_an_area() {
+    let tie = poly(&[(0.0, 0.0), (10.0, 10.0), (0.0, 10.0), (10.0, 0.0)], true);
+    let key = ell();
+    let sample = outlines(&[key.clone(), moved(&tie, Affine::translate((100.0, 0.0)))]);
+    assert!(fit_pieces(&sample, &sample, &STRICT).is_some(), "itself");
+    let back = outlines(&[key, moved(&reversed(&tie), Affine::translate((100.0, 0.0)))]);
+    assert!(fit_pieces(&sample, &back, &STRICT).is_none(), "drawn the other way");
+    assert!(fit_pieces(&sample, &back, &SameShape { reversal: true, ..STRICT }).is_some());
+}
+
+/// Review: the grid of segments answers as going through every segment does.
+#[test]
+fn the_segment_grid_answers_as_every_segment_does() {
+    let line: Vec<craft_geom::Vec2> = (0..400)
+        .map(|i| {
+            let t = i as f64 * 0.05;
+            craft_geom::Vec2::new(t.cos() * (50.0 + t), t.sin() * (50.0 + t))
+        })
+        .collect();
+    let mut rng = 7u64;
+    let mut next = || {
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (rng >> 11) as f64 / (1u64 << 53) as f64
+    };
+    for tol in [0.01, 0.5, 3.0] {
+        let near = super::Near::new(&line, tol);
+        for _ in 0..2000 {
+            let p = craft_geom::Vec2::new(next() * 160.0 - 80.0, next() * 160.0 - 80.0);
+            let brute = line.windows(2).any(|w| super::segment_distance(p, w[0], w[1]) <= tol);
+            assert_eq!(near.within(p, tol), brute, "{p:?} at {tol}");
+        }
+    }
+}
+
+/// Review: a detailed outline compared with itself stays quick (the grid, not every segment for
+/// every corner).
+#[test]
+fn a_detailed_outline_matches_itself_quickly() {
+    let pts: Vec<(f64, f64)> = (0..20_000)
+        .map(|i| {
+            let t = i as f64 / 20_000.0 * std::f64::consts::TAU;
+            (t.cos() * (500.0 + 3.0 * (7.0 * t).sin()), t.sin() * 500.0)
+        })
+        .collect();
+    let a = poly(&pts, true);
+    let start = std::time::Instant::now();
+    assert!(matches(&a, &a, STRICT));
+    assert!(start.elapsed().as_secs_f64() < 5.0, "{:?}", start.elapsed());
+}
