@@ -205,8 +205,8 @@ const SIZES: &[u8] = br#"{
     }
 }"#;
 
-/// The framework's icon line (`stroke.icon`: a share of the icon's side) that Icon Weight's percentages scale.
-const REGULAR_ICON_LINE: f64 = 0.0729;
+/// The framework's icon line (`stroke.icon`: a share of the icon's side), Regular when the app's sizes set none.
+const FRAMEWORK_ICON_LINE: f64 = 0.0729;
 /// The icon lines the framework accepts.
 const ICON_LINE: std::ops::RangeInclusive<f64> = 0.02..=0.2;
 
@@ -236,7 +236,12 @@ pub fn app_sizes(weight: f64) -> Arc<AppSizes> {
         return Arc::clone(sizes);
     }
     let mut sizes = (**SHARED).clone();
-    let line = (REGULAR_ICON_LINE * weight / 100.0).clamp(*ICON_LINE.start(), *ICON_LINE.end());
+    // Regular is the app's own icon line, so the percentages scale what the app draws at 100 %.
+    let regular = match sizes.all.get("stroke.icon") {
+        Some(SizeValue::Number(n)) => f64::from(*n),
+        None => FRAMEWORK_ICON_LINE,
+    };
+    let line = (regular * weight / 100.0).clamp(*ICON_LINE.start(), *ICON_LINE.end());
     sizes.all.insert("stroke.icon".into(), SizeValue::Number(line as f32));
     let sizes = Arc::new(sizes);
     *held = Some((weight.to_bits(), Arc::clone(&sizes)));
@@ -297,12 +302,12 @@ mod tests {
             seen.get().expect("the fixture drew a frame")
         };
         for density in [Size::Compact, Size::Comfortable] {
-            let (app, _, smallest) = icons(app_sizes(), density);
+            let (app, _, smallest) = icons(app_sizes(100.0), density);
             let (framework, _, _) = icons(Arc::new(AppSizes::default()), density);
             assert!(app < framework, "{density:?}: icon lines {app} of the side, the framework's {framework}");
             assert!(app * smallest >= 0.5, "{density:?}: a {smallest}-point glyph draws {}-point lines", app * smallest);
         }
-        let (stroke, glyph, _) = icons(app_sizes(), Size::Compact);
+        let (stroke, glyph, _) = icons(app_sizes(100.0), Size::Compact);
         let line = stroke * glyph;
         for ppp in [1.0_f32, 2.0] {
             let pixels = line * ppp;
@@ -365,7 +370,9 @@ mod tests {
             line(app_sizes(icon_weight(&prefs)))
         };
         let (light, regular, bold, thin) = (at("light", 100.0), at("regular", 100.0), at("bold", 100.0), at("custom", 40.0));
-        assert_eq!(regular, line(Arc::new(AppSizes::default())), "Regular is the framework's line");
+        let own = line(Arc::new(AppSizes::parse_or_default(SIZES)));
+        assert_eq!(regular, own, "Regular is the app's own line");
+        assert!((light - 0.75 * own).abs() < 1e-4, "Light is 75 % of the app's line: {light} of {own}");
         assert!(thin < light && light < regular && regular < bold, "{thin} {light} {regular} {bold}");
     }
 
