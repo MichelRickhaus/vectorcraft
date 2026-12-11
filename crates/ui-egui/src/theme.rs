@@ -1,9 +1,9 @@
 //! The user's interface choices (brightness, accent, colour scheme) and how they select the root theme.
 
-use craft::theme::{AppSizes, ModeChoice, Rgba, ThemeId};
+use craft::theme::{AppSizes, ModeChoice, Rgba, SizeValue, ThemeId};
 use egui::{FontFamily, FontId};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use vectorcraft_engine::Prefs;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,11 +205,51 @@ const SIZES: &[u8] = br#"{
     }
 }"#;
 
-/// The app's sizes ([`SIZES`]) as one shared value: the token cache tells a change of sizes by its pointer, so a
-/// new value each frame would resolve the tokens again each frame.
-pub fn app_sizes() -> Arc<AppSizes> {
+/// The framework's icon line (`stroke.icon`: a share of the icon's side), Regular when the app's sizes set none.
+const FRAMEWORK_ICON_LINE: f64 = 0.0729;
+/// Custom Icon Weight's range, in percent of Regular: every weight in it draws a line the framework
+/// accepts ([`ICON_LINE`]) at the app's Regular line, so the percentage is the line drawn.
+const MIN_ICON_WEIGHT: f64 = 35.0;
+const MAX_ICON_WEIGHT: f64 = 270.0;
+/// The icon lines the framework accepts.
+const ICON_LINE: std::ops::RangeInclusive<f64> = 0.02..=0.2;
+
+/// User Interface › Icon Weight as a percentage of Regular: Light, Regular, Bold or the Custom value.
+pub fn icon_weight(prefs: &Prefs) -> f64 {
+    match prefs.ui_icon_weight.as_str() {
+        "light" => 75.0,
+        "bold" => 130.0,
+        "custom" if prefs.ui_icon_weight_custom.is_finite() => prefs.ui_icon_weight_custom.clamp(MIN_ICON_WEIGHT, MAX_ICON_WEIGHT),
+        _ => 100.0,
+    }
+}
+
+/// The app's sizes ([`SIZES`]) with icons drawn at `weight` percent of Regular, as one shared value per weight: the
+/// token cache tells a change of sizes by its pointer, so a new value each frame would resolve the tokens again each
+/// frame.
+pub fn app_sizes(weight: f64) -> Arc<AppSizes> {
     static SHARED: LazyLock<Arc<AppSizes>> = LazyLock::new(|| Arc::new(AppSizes::parse_or_default(SIZES)));
-    Arc::clone(&SHARED)
+    static WEIGHTED: Mutex<Option<(u64, Arc<AppSizes>)>> = Mutex::new(None);
+    if weight == 100.0 || !weight.is_finite() {
+        return Arc::clone(&SHARED);
+    }
+    let mut held = WEIGHTED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((bits, sizes)) = held.as_ref()
+        && *bits == weight.to_bits()
+    {
+        return Arc::clone(sizes);
+    }
+    let mut sizes = (**SHARED).clone();
+    // Regular is the app's own icon line, so the percentages scale what the app draws at 100 %.
+    let regular = match sizes.all.get("stroke.icon") {
+        Some(SizeValue::Number(n)) => f64::from(*n),
+        None => FRAMEWORK_ICON_LINE,
+    };
+    let line = (regular * weight / 100.0).clamp(*ICON_LINE.start(), *ICON_LINE.end());
+    sizes.all.insert("stroke.icon".into(), SizeValue::Number(line as f32));
+    let sizes = Arc::new(sizes);
+    *held = Some((weight.to_bits(), Arc::clone(&sizes)));
+    sizes
 }
 
 pub fn semibold(size: f32) -> FontId {
@@ -266,12 +306,12 @@ mod tests {
             seen.get().expect("the fixture drew a frame")
         };
         for density in [Size::Compact, Size::Comfortable] {
-            let (app, _, smallest) = icons(app_sizes(), density);
+            let (app, _, smallest) = icons(app_sizes(100.0), density);
             let (framework, _, _) = icons(Arc::new(AppSizes::default()), density);
             assert!(app < framework, "{density:?}: icon lines {app} of the side, the framework's {framework}");
             assert!(app * smallest >= 0.5, "{density:?}: a {smallest}-point glyph draws {}-point lines", app * smallest);
         }
-        let (stroke, glyph, _) = icons(app_sizes(), Size::Compact);
+        let (stroke, glyph, _) = icons(app_sizes(100.0), Size::Compact);
         let line = stroke * glyph;
         for ppp in [1.0_f32, 2.0] {
             let pixels = line * ppp;
@@ -302,12 +342,47 @@ mod tests {
             fixture.frame(vec![]);
             seen.get().expect("the fixture drew a frame")
         };
-        let (display, body) = typography(app_sizes());
+        let (display, body) = typography(app_sizes(100.0));
         let ratio = display.size / body.size;
         assert!((ratio - NOMINAL_TITLE_OVER_BODY).abs() < 0.05, "a {}-point title over a {}-point body", display.size, body.size);
         let (framework, _) = typography(Arc::new(AppSizes::default()));
         let (line, framework_line) = (display.line_height / display.size, framework.line_height / framework.size);
         assert!((line - framework_line).abs() < 0.05, "a {}-point line for a {}-point title", display.line_height, display.size);
+    }
+
+    /// Icon Weight draws icons thinner or bolder than Regular, which is the framework's own line.
+    #[test]
+    fn icon_weight_thins_and_thickens_the_icon_line() {
+        use craft::ui::runtime::env::{Env, RootEnv};
+        use craft::ui::testing::Fixture;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let line = |sizes: Arc<AppSizes>| {
+            let seen = Rc::new(Cell::new(None));
+            let seen_in = Rc::clone(&seen);
+            let mut fixture = Fixture::new(move |ui| seen_in.set(Some(Env::of(ui).tokens.tokens().stroke.icon)));
+            let mut root = RootEnv::new();
+            root.sizes = sizes;
+            fixture.root(root);
+            fixture.frame(vec![]);
+            seen.get().expect("the fixture drew a frame")
+        };
+        let mut prefs = Prefs::default();
+        let mut at = |weight: &str, custom: f64| {
+            prefs.ui_icon_weight = weight.into();
+            prefs.ui_icon_weight_custom = custom;
+            line(app_sizes(icon_weight(&prefs)))
+        };
+        let (light, regular, bold, thin) = (at("light", 100.0), at("regular", 100.0), at("bold", 100.0), at("custom", 40.0));
+        let own = line(Arc::new(AppSizes::parse_or_default(SIZES)));
+        assert_eq!(regular, own, "Regular is the app's own line");
+        assert!((light - 0.75 * own).abs() < 1e-4, "Light is 75 % of the app's line: {light} of {own}");
+        // Every custom weight draws its own share of the line, the ends of the range included.
+        for (w, want) in [(MIN_ICON_WEIGHT, MIN_ICON_WEIGHT), (MAX_ICON_WEIGHT, MAX_ICON_WEIGHT), (10.0, MIN_ICON_WEIGHT)] {
+            let got = at("custom", w);
+            assert!((got - (want / 100.0) as f32 * own).abs() < 1e-4, "custom {w}: {got}, not {want} % of {own}");
+        }
+        assert!(thin < light && light < regular && regular < bold, "{thin} {light} {regular} {bold}");
     }
 
     /// Home's margin and gaps are the framework's page tokens: no size set gives them points of its own, so they follow

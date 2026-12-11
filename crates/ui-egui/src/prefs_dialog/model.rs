@@ -176,6 +176,8 @@ impl Live<'_> {
             // The Classic colour scheme has its own accent.
             "uiAccent" => crate::theme::Scheme::parse(self.text_of("uiColorScheme")).unwrap_or_default() == crate::theme::Scheme::Modern,
             "editOriginal" => !self.bool_of("editOriginalSystemDefaults"),
+            // A weight of one's own: dimmed unless Icon Weight is Custom.
+            "uiIconWeightCustom" => self.text_of("uiIconWeight") == "custom",
             _ => true,
         }
     }
