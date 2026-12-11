@@ -1163,7 +1163,12 @@ fn joining_stops_at_its_limit_and_leaves_the_rest_open() {
     }
     assert_eq!((joined, open), (super::join::MAX_JOINS, 100));
     s.execute("edit.undo", &json!({})).unwrap();
-    assert!(units.iter().all(|(h, v)| exists(&s, *h) && exists(&s, *v) && path(&s, *h).subpaths[0].anchors.len() == 2));
+    // The trim is undone too, not only the joins: each h runs to x = 4 again (review #11545).
+    for (k, (h, v)) in units.iter().enumerate() {
+        let y = 10.0 + 10.0 * k as f64;
+        assert!(exists(&s, *h) && exists(&s, *v) && path(&s, *h).subpaths[0].anchors.len() == 2, "unit {k}");
+        assert!(near(ends(&s, *h).0, 0.0, y) && near(ends(&s, *h).1, 4.0, y), "unit {k}: {:?}", ends(&s, *h));
+    }
 }
 
 /// Below the limits a trim says nothing of them.
@@ -1388,6 +1393,90 @@ fn a_path_taking_in_a_selected_compound_members_piece_is_selected() {
     let sel = s.doc().unwrap().selection.objects.clone();
     assert!(exists(&s, v) && sel.contains(&v), "the path that took the piece in is selected: {sel:?}");
     assert!(sel.contains(&compound), "the compound path stays selected: {sel:?}");
+}
+
+/// Review #11545: a path selected through a selected group that a join takes in, though the trim
+/// left it whole and its first partner was unselected, leaves the path that ends up with it selected.
+#[test]
+fn a_path_taking_in_an_untrimmed_path_of_a_selected_group_is_selected() {
+    let mut s = session();
+    line(&mut s, &[(0.0, 100.0), (300.0, 100.0)], false);
+    let left = line(&mut s, &[(100.0, 0.0), (100.0, 100.0)], false);
+    let right = line(&mut s, &[(200.0, 0.0), (200.0, 100.0)], false);
+    let far = line(&mut s, &[(0.0, 400.0), (50.0, 400.0)], false);
+    s.execute("select.set", &json!({"ids": [left.0, far.0]})).unwrap();
+    let group = NodeId(s.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap());
+    s.execute("select.set", &json!({"ids": [group.0]})).unwrap();
+    let r = s.execute(TRIM, &json!({"points": [[50, 80], [50, 120], [250, 120], [250, 80]], "joinEnds": true})).unwrap();
+    assert_eq!(r["joined"], json!(2), "{r}");
+    let sel = s.doc().unwrap().selection.objects.clone();
+    assert!(!exists(&s, left) && exists(&s, right), "the right stub took in the left one");
+    assert!(sel.contains(&right) && sel.contains(&group), "{sel:?}");
+}
+
+/// Review #11545: with sameStyle, members of compound paths are compared by the compound paths'
+/// look, the one drawn.
+#[test]
+fn same_style_compares_compound_members_by_their_compound_path() {
+    for same in [true, false] {
+        let mut s = session();
+        let h = line(&mut s, &[(0.0, 100.0), (300.0, 100.0)], false);
+        let far = line(&mut s, &[(0.0, 400.0), (50.0, 400.0)], false);
+        s.execute("select.set", &json!({"ids": [h.0, far.0]})).unwrap();
+        s.execute("object.compoundPath.make", &json!({})).unwrap();
+        let v = line(&mut s, &[(100.0, 100.0), (100.0, 200.0)], false);
+        let far2 = line(&mut s, &[(400.0, 400.0), (450.0, 400.0)], false);
+        s.execute("select.set", &json!({"ids": [v.0, far2.0]})).unwrap();
+        let b = NodeId(s.execute("object.compoundPath.make", &json!({})).unwrap()["id"].as_u64().unwrap());
+        if !same {
+            s.edit("look", |d, _| {
+                d.node_mut(b).unwrap().opacity = 0.5;
+                Ok(())
+            })
+            .unwrap();
+        }
+        s.execute("select.none", &json!({})).unwrap();
+        let r = s.execute(TRIM, &json!({"at": [150, 100], "joinEnds": {"sameStyle": true}})).unwrap();
+        assert_eq!(r["joined"], json!(if same { 1 } else { 0 }), "same look {same}: {r}");
+    }
+}
+
+/// Review #11545: a new end that can join an end that was there before does, though another new end
+/// within reach of it comes first in paint order.
+#[test]
+fn a_new_end_joins_an_old_end_before_another_new_one() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
+    let b = line(&mut s, &[(200.0, 100.0008), (100.0, 100.0008)], false);
+    let c = line(&mut s, &[(100.0, 200.0), (100.0, 100.0016)], false);
+    let mut d: vectorcraft_doc::Document = (*s.doc().unwrap().doc).clone();
+    let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
+    let at = [craft_geom::Point::new(100.0, 100.0), craft_geom::Point::new(100.0, 100.0008)];
+    let new: std::collections::HashSet<super::join::End> = [(a, 0, false), (b, 0, false)].into_iter().collect();
+    let w = super::join::weld(&mut d, None, &at, new, rule, super::join::Limits::TRIM).unwrap();
+    assert_eq!(w.count, 1, "{w:?}");
+    let count = |id| d.node(id).and_then(|n| n.path_data()).map(|p| p.subpaths[0].anchors.len());
+    assert_eq!((count(a), count(b), count(c)), (Some(2), None, Some(3)), "b joined c, a stays open: {w:?}");
+}
+
+/// Review #11545: the ends a join puts back are checked against the limit before it is made, so a
+/// join that would pass it is not made, and the result says so.
+#[test]
+fn a_join_that_would_pass_the_reindex_limit_is_not_made() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
+    line(&mut s, &[(100.0, 100.0), (200.0, 200.0)], false);
+    let base: vectorcraft_doc::Document = (*s.doc().unwrap().doc).clone();
+    let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
+    let at = [craft_geom::Point::new(100.0, 100.0)];
+    let new: std::collections::HashSet<super::join::End> = [(a, 0, false)].into_iter().collect();
+    let tight = super::join::Limits { reindexed: 1, ..super::join::Limits::TRIM };
+    let w = super::join::weld(&mut base.clone(), None, &at, new.clone(), rule, tight).unwrap();
+    assert!(w.limited && w.count == 0, "{w:?}");
+    // Room for the ends of both paths: the join is made.
+    let exact = super::join::Limits { reindexed: 4, ..super::join::Limits::TRIM };
+    let w = super::join::weld(&mut base.clone(), None, &at, new, rule, exact).unwrap();
+    assert!(!w.limited && w.count == 1, "{w:?}");
 }
 
 /// Review #11545: two ends both within reach of a cut place but not of each other don't join.

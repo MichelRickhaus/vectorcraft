@@ -138,12 +138,8 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         let mut gone: Vec<NodeId> = vec![];
         // The ends cuts made, on the paths that take the pieces' places.
         let mut new_ends: HashSet<join::End> = HashSet::new();
-        // Pieces selected through a selected compound path (or group) they are in: a path that
-        // takes one in by a join is selected in its place, as for a piece selected itself.
-        let mut held: HashSet<NodeId> = HashSet::new();
         for (id, pieces, cut_ends) in plan {
             let selected = selected_ids.contains(&id);
-            let inherited = !selected && within_selected(d, &selected_ids, id);
             sel.anchors.remove(&id);
             sel.segments.remove(&id);
             let shapes: Vec<usize> = pieces.iter().map(|pd| pd.subpaths.len()).collect();
@@ -168,8 +164,6 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
                 gone.push(id);
             } else if selected {
                 joining.extend(made.iter().copied().filter(|n| selected_ids.insert(*n)));
-            } else if inherited {
-                held.extend(made.iter().copied());
             }
             all.extend(made);
         }
@@ -182,6 +176,19 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         }
         sel.remove_all(gone);
         if let Some(rule) = join_ends {
+            // Paths selected through a selected compound path or group they are in, trimmed or not,
+            // taken before any join: a path that takes one in is selected in its place, as for a
+            // path selected itself, and so on along each join.
+            let mut held: HashSet<NodeId> = HashSet::new();
+            for id in &selected_ids {
+                if let Some(n) = d.node(*id).filter(|n| n.children().is_some()) {
+                    n.walk(&mut |m| {
+                        if m.id != *id && m.path_data().is_some() {
+                            held.insert(m.id);
+                        }
+                    });
+                }
+            }
             welded = join::weld(d, root, &cuts, std::mem::take(&mut new_ends), rule, join::Limits::TRIM)?;
             // A path a join changed has its anchors numbered anew: what was direct-selected on it goes.
             for id in &welded.changed {

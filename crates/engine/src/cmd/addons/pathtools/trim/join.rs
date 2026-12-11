@@ -104,9 +104,9 @@ pub(super) fn places(ends: impl IntoIterator<Item = Point>) -> (Vec<Point>, bool
 /// The open ends of the editable paths (not guides or clipping paths) in scope, by grid cell, and
 /// each such path's place in paint order.
 struct Ends {
-    cells: HashMap<Cell, Vec<(End, Point)>>,
-    /// The cells each path has ends in.
-    by_path: HashMap<NodeId, Vec<Cell>>,
+    cells: HashMap<Cell, HashMap<End, Point>>,
+    /// Each path's ends and their cells: removing a path visits only its own ends.
+    by_path: HashMap<NodeId, Vec<(Cell, End)>>,
     order: HashMap<NodeId, usize>,
     /// Ends put back after joins.
     reindexed: usize,
@@ -155,9 +155,9 @@ impl Ends {
         for (si, sp) in path.subpaths.iter().enumerate().filter(|(_, sp)| !sp.closed && sp.anchors.len() >= 2) {
             for (first, a) in [(true, sp.anchors.first()), (false, sp.anchors.last())] {
                 let Some(a) = a else { continue };
-                let c = cell(a.p);
-                self.cells.entry(c).or_default().push(((id, si, first), a.p));
-                self.by_path.entry(id).or_default().push(c);
+                let (c, e) = (cell(a.p), (id, si, first));
+                self.cells.entry(c).or_default().insert(e, a.p);
+                self.by_path.entry(id).or_default().push((c, e));
                 n += 1;
             }
         }
@@ -165,15 +165,19 @@ impl Ends {
     }
 
     fn remove(&mut self, id: NodeId) {
-        let mut cells = self.by_path.remove(&id).unwrap_or_default();
-        // A path with many ends in one cell goes through that cell once.
-        cells.sort_unstable();
-        cells.dedup();
-        for c in cells {
+        for (c, e) in self.by_path.remove(&id).unwrap_or_default() {
             if let Some(v) = self.cells.get_mut(&c) {
-                v.retain(|(e, _)| e.0 != id);
+                v.remove(&e);
+                if v.is_empty() {
+                    self.cells.remove(&c);
+                }
             }
         }
+    }
+
+    /// How many ends of path `id` are in the grid.
+    fn count(&self, id: NodeId) -> usize {
+        self.by_path.get(&id).map_or(0, Vec::len)
     }
 
     /// The ends within [`JOIN_REACH`] of `p`, with where they are, in paint order. Each end is in
@@ -184,12 +188,12 @@ impl Ends {
         let mut out: Vec<(End, Point)> = vec![];
         for x in cx - 1..=cx + 1 {
             for y in cy - 1..=cy + 1 {
-                let here = self.cells.get(&(x, y)).map_or(&[][..], Vec::as_slice);
+                let Some(here) = self.cells.get(&(x, y)) else { continue };
                 if self.scanned.saturating_add(here.len()) > budget {
                     return None;
                 }
                 self.scanned += here.len();
-                out.extend(here.iter().filter(|(_, q)| q.distance(p) <= JOIN_REACH).copied());
+                out.extend(here.iter().filter(|(_, q)| q.distance(p) <= JOIN_REACH).map(|(e, q)| (*e, *q)));
             }
         }
         out.sort_by_key(|(e, _)| (self.order.get(&e.0).copied().unwrap_or(usize::MAX), e.1, !e.2));
@@ -206,12 +210,19 @@ fn may_join(d: &Document, a: NodeId, b: NodeId, rule: JoinRule) -> bool {
         return false;
     }
     if rule.same_style {
-        let (Some(x), Some(y)) = (d.node(a), d.node(b)) else { return false };
+        let (Some(x), Some(y)) = (look_of(d, a), look_of(d, b)) else { return false };
         if *x.appearance != *y.appearance || x.opacity != y.opacity || x.blend != y.blend {
             return false;
         }
     }
     true
+}
+
+/// The node whose appearance, opacity and blending draw path `id`: its compound path when it is a
+/// member of one (the compound path's own look is the one drawn), else the path itself.
+fn look_of(d: &Document, id: NodeId) -> Option<&vectorcraft_doc::Node> {
+    let parent = d.parent_of(id).and_then(|p| d.node(p)).filter(|n| matches!(n.kind, NodeKind::Compound { .. }));
+    parent.or_else(|| d.node(id))
 }
 
 /// Move end `e` of a path onto `to`, with its handles.
@@ -279,75 +290,81 @@ pub(super) fn weld(d: &mut Document, scope: Option<NodeId>, at: &[Point], new: H
     let mut ends = Ends::new(d, scope);
     let mut new = new;
     let mut pairs = 0usize;
-    'places: for &p in at {
-        // Each join takes two ends away from this place, so the loop ends.
-        loop {
-            let Some(here) = ends.at(p, limits.scanned) else {
-                out.limited = true;
-                break 'places;
-            };
-            let is_new = |e: &End| new.contains(e);
-            let mut pair = None;
-            'find: for (a, pa) in here.iter().filter(|(e, _)| is_new(e)) {
-                // Ends that were already there first, then new ones; each in paint order. Both near the
-                // place is not enough: the two ends must lie within reach of each other.
-                // Every pair looked at counts against the limit, those too far apart included.
-                let mut others: Vec<&End> = vec![];
-                for (b, pb) in here.iter().filter(|(b, _)| b != a) {
-                    pairs += 1;
-                    if pairs > limits.pairs {
-                        out.limited = true;
-                        break 'places;
+    // First every new end that can join an end that was there before, at every place; then new ends
+    // to each other. So a pair of new ends never takes an end that an old one could have joined.
+    'passes: for to_old in [true, false] {
+        for &p in at {
+            // Each join takes two ends away from this place, so the loop ends.
+            loop {
+                let Some(here) = ends.at(p, limits.scanned) else {
+                    out.limited = true;
+                    break 'passes;
+                };
+                let is_new = |e: &End| new.contains(e);
+                let mut pair = None;
+                'find: for (a, pa) in here.iter().filter(|(e, _)| is_new(e)) {
+                    // Ends that were already there first, then new ones; each in paint order. Both near the
+                    // place is not enough: the two ends must lie within reach of each other.
+                    // Every pair looked at counts against the limit, those too far apart included.
+                    let mut others: Vec<&End> = vec![];
+                    for (b, pb) in here.iter().filter(|(b, _)| b != a) {
+                        pairs += 1;
+                        if pairs > limits.pairs {
+                            out.limited = true;
+                            break 'passes;
+                        }
+                        if pb.distance(*pa) <= JOIN_REACH && !(to_old && is_new(b)) {
+                            others.push(b);
+                        }
                     }
-                    if pb.distance(*pa) <= JOIN_REACH {
-                        others.push(b);
+                    others.sort_by_key(|b| is_new(b));
+                    for b in others {
+                        if may_join(d, a.0, b.0, rule) {
+                            pair = Some((*a, *b));
+                            break 'find;
+                        }
                     }
                 }
-                others.sort_by_key(|b| is_new(b));
-                for b in others {
-                    if may_join(d, a.0, b.0, rule) {
-                        pair = Some((*a, *b));
-                        break 'find;
+                let Some((a, b)) = pair else { break };
+                // `keep` is the path whose look and place the joined path keeps; `other` joins it.
+                let (keep, other) = if !is_new(&b) { (b, a) } else { (a, b) };
+                // The ends this join puts back at most (those of both paths now), checked before it is made.
+                let back = ends.count(keep.0) + if other.0 == keep.0 { 0 } else { ends.count(other.0) };
+                if out.count == limits.joins || ends.reindexed.saturating_add(back) > limits.reindexed {
+                    out.limited = true;
+                    break 'passes;
+                }
+                let at_keep = {
+                    let sp = d.node(keep.0).and_then(|n| n.path_data()).and_then(|pd| pd.subpaths.get(keep.1));
+                    sp.and_then(|sp| if keep.2 { sp.anchors.first() } else { sp.anchors.last() }).map(|a| a.p).unwrap_or(p)
+                };
+                snap_end(d, other, at_keep)?;
+                // Join takes the first subpath's end last and the second's first.
+                let r = (keep.2, !other.2);
+                if keep.0 == other.0 {
+                    join_subpaths_in_node(d, keep.0, (keep.1, other.1), r, None)?;
+                } else {
+                    join_two(d, keep.0, other.0, (keep.1, other.1), r, None)?;
+                    out.kept.retain(|k| *k != other.0);
+                    out.merged.push((keep.0, other.0));
+                }
+                ends.remove(keep.0);
+                ends.remove(other.0);
+                ends.reindexed += ends.add(d, keep.0);
+                // A path joined by one of its several subpaths keeps the others.
+                if other.0 != keep.0 && d.node(other.0).is_some() {
+                    ends.reindexed += ends.add(d, other.0);
+                }
+                for id in [keep.0, other.0] {
+                    if !out.changed.contains(&id) {
+                        out.changed.push(id);
                     }
                 }
-            }
-            let Some((a, b)) = pair else { break };
-            if out.count == limits.joins || ends.reindexed > limits.reindexed {
-                out.limited = true;
-                break 'places;
-            }
-            // `keep` is the path whose look and place the joined path keeps; `other` joins it.
-            let (keep, other) = if !is_new(&b) { (b, a) } else { (a, b) };
-            let at_keep = {
-                let sp = d.node(keep.0).and_then(|n| n.path_data()).and_then(|pd| pd.subpaths.get(keep.1));
-                sp.and_then(|sp| if keep.2 { sp.anchors.first() } else { sp.anchors.last() }).map(|a| a.p).unwrap_or(p)
-            };
-            snap_end(d, other, at_keep)?;
-            // Join takes the first subpath's end last and the second's first.
-            let r = (keep.2, !other.2);
-            if keep.0 == other.0 {
-                join_subpaths_in_node(d, keep.0, (keep.1, other.1), r, None)?;
-            } else {
-                join_two(d, keep.0, other.0, (keep.1, other.1), r, None)?;
-                out.kept.retain(|k| *k != other.0);
-                out.merged.push((keep.0, other.0));
-            }
-            ends.remove(keep.0);
-            ends.remove(other.0);
-            ends.reindexed += ends.add(d, keep.0);
-            // A path joined by one of its several subpaths keeps the others.
-            if other.0 != keep.0 && d.node(other.0).is_some() {
-                ends.reindexed += ends.add(d, other.0);
-            }
-            for id in [keep.0, other.0] {
-                if !out.changed.contains(&id) {
-                    out.changed.push(id);
+                after_join(&mut new, keep, other);
+                out.count += 1;
+                if !out.kept.contains(&keep.0) {
+                    out.kept.push(keep.0);
                 }
-            }
-            after_join(&mut new, keep, other);
-            out.count += 1;
-            if !out.kept.contains(&keep.0) {
-                out.kept.push(keep.0);
             }
         }
     }

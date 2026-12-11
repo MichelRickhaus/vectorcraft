@@ -19334,13 +19334,14 @@ Commands:
   `joinEnds` (false by default; true, or `{sameLayer?, sameStyle?}`) welds each new end the trim leaves to another open
   end lying on it (within 0.001 pt), as Join does, the anchor where they meet keeping both handles: to an end that was
   there before when there is one, that path keeping its look, layer and place, otherwise to another new end, the lower
-  path in paint order keeping its look. The two ends of one subpath close it. `sameLayer` (default true) joins only
+  path in paint order keeping its look; every join to an end that was there before is made first, at every place, so a
+  pair of new ends never takes an end an old one could have joined. The two ends of one subpath close it. `sameLayer` (default true) joins only
   paths on the same top-level layer, `sameStyle` (default false) only paths with the same appearance, opacity and
-  blending mode. Only editable paths in scope take part, as for the trim. A path that takes in a selected path, or a
+  blending mode (for a member of a compound path, the compound path's, which is what is drawn). Only editable paths in scope take part, as for the trim. A path that takes in a selected path, or a
   piece of one (also one selected through the compound path or group it is in), is selected in its place. The joining is part of the trim's undo step. Its work is bounded: the open
   ends are gathered once per trim by position, and a trim joins at no more than 4,000 places, makes no more than 1,000
-  joins, compares no more than 100,000 pairs of ends (every pair looked at, also two too far apart to join) and looks at no more than 1,000,000 ends (a lookup stops before going
-  past it). Two ends join only when they lie within 0.001 pt of each other, not only of the cut. Only ends a cut made
+  joins, compares no more than 100,000 pairs of ends (every pair looked at, also two too far apart to join), looks at no more than 1,000,000 ends (a lookup stops before going
+  past it) and puts back no more than 1,000,000 ends into its index after joins (checked before each join). Two ends join only when they lie within 0.001 pt of each other, not only of the cut. Only ends a cut made
   are new, told by their place along the subpath the cut was made in (not by where other subpaths end, nor by
   where the subpath itself passes again): a subpath the trim leaves whole
   keeps its ends as they were, and the clipping path of a clip group or a
