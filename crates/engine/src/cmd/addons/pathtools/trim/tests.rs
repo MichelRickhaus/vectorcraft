@@ -1145,6 +1145,7 @@ fn joining_stops_at_its_limit_and_leaves_the_rest_open() {
     assert_eq!(r["removed"], json!(n), "the trim itself is whole");
     assert_eq!(r["joined"], json!(super::join::MAX_JOINS), "{}", r["joined"]);
     assert_eq!(r["joinLimit"], json!(true));
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("left open")), "the tool's status bar says so: {r}");
     let (mut joined, mut open) = (0, 0);
     for (k, (h, v)) in units.iter().enumerate() {
         let y = 10.0 + 10.0 * k as f64;
@@ -1601,6 +1602,26 @@ fn building_the_end_index_counts_against_the_limit() {
     let at = [craft_geom::Point::new(100.0, 100.0)];
     assert!(!super::join::index_fits(d, &at, 10), "50 ends at the place, room for 10");
     assert!(super::join::index_fits(d, &at, 50), "room for all 50");
+}
+
+/// Pre-review: Align's key anchor on a path a join changes (its points numbered anew) goes, with
+/// the path's direct-selected anchors.
+#[test]
+fn a_key_anchor_on_a_path_a_join_changes_goes() {
+    let mut s = session();
+    let (h, v) = plus(&mut s);
+    s.execute(TRIM, &json!({"at": [150, 100]})).unwrap();
+    s.edit("pick", |_, sel| {
+        sel.objects = vec![h];
+        sel.anchors.insert(h, [(0, 0), (0, 1)].into_iter().collect());
+        sel.key_anchor = Some((h, (0, 0)));
+        Ok(())
+    })
+    .unwrap();
+    let r = s.execute(TRIM, &json!({"at": [100, 50], "joinEnds": true})).unwrap();
+    assert_eq!(r["joined"], json!(1), "{r}");
+    assert!(exists(&s, h) && !exists(&s, v), "h took in v's piece");
+    assert_eq!(s.doc().unwrap().selection.key_anchor, None);
 }
 
 /// Review #11545: two ends both within reach of a cut place but not of each other don't join.

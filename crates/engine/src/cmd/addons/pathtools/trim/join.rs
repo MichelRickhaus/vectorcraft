@@ -134,25 +134,39 @@ impl Ends {
                 });
             }
         });
+        // The ends near a cut place count as looked at as they are found: past `budget` the walk
+        // stages nothing more and the index is not built.
         let mut ids = vec![];
+        let mut found = 0usize;
         d.walk(|n| {
+            if found > budget {
+                return;
+            }
             let NodeKind::Path { path, guide: false, clipping: false, .. } = &n.kind else { return };
             if masks.contains(&n.id) || scope.is_some_and(|s| n.id != s && !d.ancestry(n.id).is_some_and(|a| a.contains(&s))) {
                 return;
             }
             // Paint order among the paths in scope, for those with an end near a cut place.
-            let near_ends = path
-                .subpaths
-                .iter()
-                .filter(|sp| !sp.closed && sp.anchors.len() >= 2)
-                .flat_map(|sp| [sp.anchors.first(), sp.anchors.last()])
-                .flatten()
-                .filter(|a| near.contains(&cell(a.p)))
-                .count();
+            let mut near_ends = 0usize;
+            for sp in path.subpaths.iter().filter(|sp| !sp.closed && sp.anchors.len() >= 2) {
+                for a in [sp.anchors.first(), sp.anchors.last()].into_iter().flatten() {
+                    if near.contains(&cell(a.p)) {
+                        near_ends += 1;
+                        if found + near_ends > budget {
+                            found = budget + 1;
+                            return;
+                        }
+                    }
+                }
+            }
             if near_ends > 0 {
+                found += near_ends;
                 ids.push((ids.len(), n.id, near_ends));
             }
         });
+        if found > budget {
+            return None;
+        }
         let mut ends = Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: 0, near };
         for (i, id, count) in ids {
             if !editable(id) {
