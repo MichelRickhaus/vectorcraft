@@ -288,3 +288,37 @@ fn a_fill_too_costly_to_place_is_refused() {
     let e = s.execute("addon.packFill.make", &json!({"copies": 9999})).unwrap_err().to_string();
     assert!(e.contains("too detailed"), "{e}");
 }
+
+/// Review: snapping can round a scaled stroke up without moving the outline; such a copy is checked
+/// again too, so no copy's painted box leaves the shape.
+#[test]
+fn a_stroke_rounded_by_the_pixel_grid_keeps_copies_inside() {
+    for seed in 0..300u64 {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+        let shape =
+            id(&s.execute("shape.rectangle", &json!({"x": 0.010114069433551975, "y": -0.0281478196980256, "width": 9.9, "height": 9.9})).unwrap());
+        let piece = id(&s.execute("shape.rectangle", &json!({"x": 300, "y": 20, "width": 10, "height": 10})).unwrap());
+        s.execute("select.set", &json!({"ids": [piece.0]})).unwrap();
+        s.execute("stroke.set", &json!({"weight": 2})).unwrap();
+        s.execute("object.setPixelAligned", &json!({"id": piece.0})).unwrap();
+        s.execute("select.set", &json!({"ids": [shape.0, piece.0]})).unwrap();
+        let r = s
+            .execute(
+                "addon.packFill.make",
+                &json!({"container": shape.0, "copies": 1, "seed": seed, "evenness": 1, "scale": 80, "scaleStrokes": true, "method": "outlines"}),
+            )
+            .unwrap();
+        let d = &s.doc().unwrap().doc;
+        for c in d.node(id(&r)).unwrap().children().unwrap().iter().skip(2) {
+            let b = c.visual_bounds().unwrap();
+            assert!(
+                b.x0 >= 0.010114069433551975 - 1e-6
+                    && b.y0 >= -0.0281478196980256 - 1e-6
+                    && b.x1 <= 9.910114069433552 + 1e-6
+                    && b.y1 <= 9.871852180301974 + 1e-6,
+                "seed {seed}: {b:?}"
+            );
+        }
+    }
+}

@@ -267,9 +267,10 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
         // Moved into place, then snapped to the pixel grid as every edit snaps aligned art; a copy
         // the snap moved is checked again below.
         copy.transform(xf, sc);
-        let placed_at = copy.geometric_bounds();
+        // Its outline and its painted box: snapping can round a stroke without moving the outline.
+        let placed_at = (copy.geometric_bounds(), copy.visual_bounds());
         keep_pixel_aligned(&mut copy, sc);
-        snapped.push(copy.geometric_bounds() != placed_at);
+        snapped.push((copy.geometric_bounds(), copy.visual_bounds()) != placed_at);
         if let Some(o) = pl.opacity {
             copy.opacity = o as f32;
         }

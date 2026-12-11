@@ -359,8 +359,14 @@ fn borders_a_hole(region: &Region, r: &[Point]) -> bool {
     if len <= 0.0 {
         return true;
     }
+    // A step much smaller than the ring itself, so it lands beside the edge, not across the ring.
+    let (lo, hi) = r.iter().fold((Point::new(f64::INFINITY, f64::INFINITY), Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY)), |(lo, hi), p| {
+        (Point::new(lo.x.min(p.x), lo.y.min(p.y)), Point::new(hi.x.max(p.x), hi.y.max(p.y)))
+    });
+    let narrowest = (hi.x - lo.x).min(hi.y - lo.y).min(len);
     let size = region.bounds.width().hypot(region.bounds.height());
-    let nudge = Vec2::new(-edge.y, edge.x) * ((size * 1e-6).max(1e-9) / len);
+    let step = (narrowest * 1e-3).min(size * 1e-6).max(1e-12);
+    let nudge = Vec2::new(-edge.y, edge.x) * (step / len);
     let mid = a.midpoint(b);
     !region.contains(mid + nudge) || !region.contains(mid - nudge)
 }

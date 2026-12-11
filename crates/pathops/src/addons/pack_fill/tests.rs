@@ -135,3 +135,22 @@ fn a_hull_around_a_filled_nested_contour_is_inside() {
     let square = [(-80.0, -80.0), (80.0, -80.0), (80.0, 80.0), (-80.0, 80.0)].map(|(x, y)| Point::new(cx + x, cy + y));
     assert!(inside(&r, &square));
 }
+
+/// Review: a hole narrower than the step beside an edge is still told as a hole.
+#[test]
+fn a_very_narrow_hole_is_still_a_hole() {
+    let mut p = BezPath::new();
+    p.move_to((0.0, 0.0));
+    p.line_to((200.0, 0.0));
+    p.line_to((200.0, 200.0));
+    p.line_to((0.0, 200.0));
+    p.close_path();
+    p.move_to((99.99999, 90.0));
+    p.line_to((99.99999, 110.0));
+    p.line_to((100.00001, 110.0));
+    p.line_to((100.00001, 90.0));
+    p.close_path();
+    let r = Region::new(&p, false).unwrap();
+    let square = [(80.0, 80.0), (120.0, 80.0), (120.0, 120.0), (80.0, 120.0)].map(|(x, y)| Point::new(x, y));
+    assert!(!inside(&r, &square));
+}
