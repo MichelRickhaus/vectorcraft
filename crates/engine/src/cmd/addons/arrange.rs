@@ -223,7 +223,7 @@ fn scaling_params(p: &Value, strokes: bool, corners: bool) -> Value {
 
 /// The `scaleStrokes` param, else the Scale Strokes & Effects preference. The value joins the
 /// command's journal entry, so replaying it scales the same way whatever the preference is then.
-fn scale_strokes(s: &mut Session, p: &Value, cmd: &str) -> Result<bool> {
+pub(super) fn scale_strokes(s: &mut Session, p: &Value, cmd: &str) -> Result<bool> {
     let on = switch_or(p, "scaleStrokes", s.prefs.scale_strokes, cmd)?;
     s.note_journal("scaleStrokes", json!(on));
     Ok(on)

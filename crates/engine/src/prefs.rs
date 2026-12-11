@@ -38,6 +38,15 @@ fn language_tag<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<S
     Ok(tag.or_else(|| vectorcraft_doc::setup::LANGUAGES.first().map(|(_, t, _)| *t)).unwrap_or_default().to_string())
 }
 
+/// A shape search saved by name: whether it is Select (`select`) or Replace (`replace`) Matching
+/// Shapes' settings, and the settings.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ShapeSearch {
+    pub name: String,
+    pub kind: String,
+    pub settings: serde_json::Map<String, Value>,
+}
+
 /// Application preferences (Edit → Preferences). Every field is reachable through `prefs.get` /
 /// `prefs.set {key, value}` (camelCase keys, validated against [`cmd::prefscmds::PREF_SPECS`]).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -452,6 +461,15 @@ pub struct Prefs {
     /// Not a Preferences dialog field.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub last_print_paper: serde_json::Map<String, serde_json::Value>,
+    /// Selection Tools: the shape searches saved by name (Select or Replace Matching Shapes'
+    /// settings). A local library, not a Preferences dialog field: resetting the preferences keeps
+    /// it; `addon.select.saveShapeSearch` and `addon.select.deleteShapeSearch` edit it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shape_searches: Vec<ShapeSearch>,
+    /// The settings Select (`select`) and Replace (`replace`) Matching Shapes were last run with
+    /// from their dialogs, which they open on again. Not a Preferences dialog field.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shape_search_last: std::collections::BTreeMap<String, serde_json::Map<String, Value>>,
     /// Constrain Width and Height Proportions: the link between W and H in the Transform panel,
     /// the Properties panel and the Control bar (their size fields pass `proportional` to
     /// `object.setBounds`), and in the Pattern Options panel (to `pattern.options`).
@@ -779,6 +797,8 @@ impl Default for Prefs {
             web_export_settings: None,
             print_presets: vec![],
             last_print_paper: serde_json::Map::new(),
+            shape_searches: vec![],
+            shape_search_last: Default::default(),
             constrain_proportions: false,
             single_corner_radius: true,
             transform_panel_patterns: "default".to_string(),
