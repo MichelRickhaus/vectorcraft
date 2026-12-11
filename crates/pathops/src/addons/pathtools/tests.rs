@@ -854,3 +854,16 @@ fn a_nearly_straight_end_keeps_its_turn() {
         assert!(side(&shallow, Radius::Scale(0.01)).abs() > 0.1, "scaled: bulge {h} bends");
     }
 }
+
+/// Review: the floor on shortening leaves no change and small changes as they are on a very short
+/// path, and still keeps shortening within what the command takes.
+#[test]
+fn the_shortening_floor_keeps_no_change_at_none() {
+    let sp = line(&[(0.0, 0.0), (0.0015, 0.0)], false);
+    let len = extend_length_to_bent(&sp, false, pt(0.0015, 0.0), ExtendMode::Straight, &Bend::default()).unwrap();
+    assert!(len.abs() < 1e-9, "{len}");
+    assert_eq!(shortening_floor(0.0, 0.0015), 0.0);
+    assert_eq!(shortening_floor(0.0004, 0.0015), 0.0004);
+    let floor = shortening_floor(-100.0, 100.0);
+    assert!(extend_open_bent(&line(&[(0.0, 0.0), (100.0, 0.0)], false), false, floor, ExtendMode::Straight, &Bend::default()).is_some(), "{floor}");
+}

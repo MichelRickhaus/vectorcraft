@@ -19233,7 +19233,9 @@ Commands:
 - `addon.pathtools.movePointsTogether {enabled?}` sets Keep Shared Points Together (without `enabled`, turns it the other
   way). While it is on, anchors of any editable path coincident, within the Shared Edge Merge Tool's `tolerance`, with
   one that `addon.pathtools.slideAnchor`, `extend` or `setAnchor` moves go with it, in the same undo step; an Extend Path
-  that adds an anchor leaves the old end, and what shares it, where they are. Nothing else in the app changes. It is the
+  that adds an anchor leaves the old end, and what shares it, where they are. In an extend of several ends (`also`), a
+  subpath that gains or loses anchors in the same call moves none of its other anchors with the ends, even where one
+  shares a moving end's point. Nothing else in the app changes. It is the
   `together` option of tool `sharedEdge`, off by default. → `{enabled}`.
 - `addon.pathtools.trim {at, tolerance?, join?}`, `{rect, join?}` or `{points, join?}` removes stretches of paths. A stretch runs between two
   neighboring places where the path is crossed, by another path or by itself, or from such a place to an open end.

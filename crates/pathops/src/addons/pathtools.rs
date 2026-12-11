@@ -34,7 +34,7 @@ pub use bridge::{
 };
 pub use crossings::{MAX_CROSSED_BY_SEGMENTS, MAX_CROSSING_SEGMENTS, Place, Work, crossings, crossings_on, crossings_on_within, insert_at};
 pub use dashes::{DashSpec, Piece, divide_dashes};
-pub use extend::{Bend, ExtendMode, Radius, WINDING, extend_length_to, extend_length_to_bent, extend_open, extend_open_bent};
+pub use extend::{Bend, ExtendMode, Radius, WINDING, extend_length_to, extend_length_to_bent, extend_open, extend_open_bent, shortening_floor};
 pub use inscribed::{
     INSCRIBED_PRECISION, Inscribed, InscribedError, MAX_INSCRIBED_CELLS, MAX_INSCRIBED_EDGES, MAX_INSCRIBED_WORK, inscribed_circle,
     inscribed_circle_within,

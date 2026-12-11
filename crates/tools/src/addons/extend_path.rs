@@ -302,7 +302,7 @@ impl ExtendPathTool {
             if step > 0.0 && step.is_finite() {
                 let stepped = if self.on("constrainTotal") { ((own + len) / step).round() * step - own } else { (len / step).round() * step };
                 // Shortened at most to just over what Extend Path leaves (more is refused).
-                return (stepped.max(2e-3 - own), None);
+                return (pt::shortening_floor(stepped, own), None);
             }
         }
         (len, None)
@@ -525,7 +525,8 @@ impl Tool for ExtendPathTool {
         // dragged so far.
         if dragging {
             self.redo(cx);
-            if let Some(d) = self.drag.as_ref().filter(|d| d.length != 0.0) {
+            // Once the pointer has moved, at any length (back to none shows the path as it was).
+            if let Some(d) = self.drag.as_ref().filter(|d| d.at.is_some()) {
                 return vec![Action::Preview("addon.pathtools.extend".into(), self.params(d))];
             }
         }
@@ -967,5 +968,21 @@ mod tests {
         assert!((length_of_preview(&t.pointer(&cx, &ev(PointerKind::Drag, 223.0, 100.0))) - 23.0).abs() < 1e-3);
         let stepped = t.key(&cx, ToolKey::Letter('c'), Mods::default());
         assert!((length_of_preview(&stepped) - 25.0).abs() < 1e-3, "{stepped:?}");
+    }
+
+    /// Review: when an option change brings the length back to none, the preview shows that at once.
+    #[test]
+    fn a_change_back_to_no_length_previews_at_once() {
+        let (d, _) = doc_with_line();
+        let (sel, p) = (Selection::default(), paint());
+        let cx = cx(&d, &sel, &p);
+        let mut t = ExtendPathTool::default();
+        t.set_option("intersections", &json!(false));
+        t.set_option("percent", &json!(true));
+        t.pointer(&cx, &ev(PointerKind::Down, 200.0, 100.0));
+        t.pointer(&cx, &ev(PointerKind::Drag, 202.0, 100.0));
+        // Stepping by 5 % rounds 2 pt down to none.
+        let shown = t.key(&cx, ToolKey::Letter('c'), Mods::default());
+        assert!(length_of_preview(&shown).abs() < 1e-9, "{shown:?}");
     }
 }

@@ -162,10 +162,16 @@ pub fn extend_length_to_bent(sp: &SubPath, at_start: bool, to: Point, mode: Exte
         let at_tip = along >= total + probe - 1e-6 * probe.max(1.0);
         if !at_tip || probe >= MAX_PROBE {
             // At most to just over what shortening leaves ([`trim_end`] refuses MIN_LEFT itself).
-            return Some((along - total).max(2.0 * MIN_LEFT - total));
+            return Some(shortening_floor(along - total, total));
         }
         probe = (probe * 2.0).min(MAX_PROBE);
     }
+}
+
+/// `change` with a shortening limited to just over what [`trim_end`] leaves (it refuses `MIN_LEFT`
+/// itself) on a path `total` long; no change and lengthening stay as they are.
+pub fn shortening_floor(change: f64, total: f64) -> f64 {
+    if change < 0.0 { change.max((2.0 * MIN_LEFT - total).min(0.0)) } else { change }
 }
 
 /// The longest probe [`extend_length_to_bent`] tries.
