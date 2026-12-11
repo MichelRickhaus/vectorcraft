@@ -167,6 +167,7 @@ fn open_replace_with(app: &mut VectorcraftApp, settings: Option<Map<String, Valu
     let id = |n: vectorcraft_doc::NodeId| FieldValue::Int(i64::try_from(n.0).unwrap_or(-1));
     fields.set("sample", id(sample));
     fields.set("replacement", id(art));
+    fields.set(crate::addons::dialogs::HISTORY_AT_OPEN, FieldValue::Int(i64::try_from(st_restores(app)).unwrap_or(-1)));
     set_layer(app, &mut fields);
     let shown = replace_rows(Some(app));
     crate::addons::dialogs::open(app, &REPLACE_SPEC, fields, move |fields| {
@@ -201,6 +202,7 @@ fn open_with(app: &mut VectorcraftApp, settings: Option<Map<String, Value>>) -> 
     values.extend(settings.or_else(|| last(app, "select")).unwrap_or_default());
     let mut fields = form::fields_of(&rows(Some(app)), &values);
     fields.set("sample", FieldValue::Int(i64::try_from(sample.0).unwrap_or(-1)));
+    fields.set(crate::addons::dialogs::HISTORY_AT_OPEN, FieldValue::Int(i64::try_from(st_restores(app)).unwrap_or(-1)));
     set_layer(app, &mut fields);
     let shown = rows(Some(app));
     crate::addons::dialogs::open(app, &SPEC, fields, move |fields| {
@@ -222,6 +224,12 @@ pub(crate) fn layer_param(fields: &DialogFields, p: &mut Map<String, Value>) {
     if let Some(l) = fields.int("layer").filter(|l| *l >= 0) {
         p.insert("layer".into(), json!(l));
     }
+}
+
+/// The active document's history restores, for the dialogs' check that the ids they hold still name
+/// the same art.
+fn st_restores(app: &VectorcraftApp) -> u64 {
+    app.session.active().map_or(0, |st| st.history_restores)
 }
 
 /// Whether `node` can be the shape to look for: a path (not a guide) or a compound path.

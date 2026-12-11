@@ -32,13 +32,26 @@ pub(crate) struct Spec {
 
 impl Spec {
     fn params(&self, app: &VectorcraftApp, fields: &DialogFields) -> Result<Value, String> {
+        // A dialog holding object ids from when it opened ([`HISTORY_AT_OPEN`]): an
+        // Undo or Redo since may have freed them, and later art may reuse them.
+        if let Some(at) = fields.int(HISTORY_AT_OPEN)
+            && app.session.active().is_some_and(|st| i64::try_from(st.history_restores).ok() != Some(at))
+        {
+            return Err(tl!("The document went back to an earlier state. Open this dialog again to go on.").to_owned());
+        }
         let mut params = (self.params)(fields);
+        if let Some(p) = params.as_object_mut() {
+            p.remove(HISTORY_AT_OPEN);
+        }
         if self.command == "addon.arrange.artboardGuides" {
             super::arrange::resolve_guides_artboard(app, &mut params)?;
         }
         Ok(params)
     }
 }
+
+/// The dialog field holding the document's history restores when a dialog holding object ids opened.
+pub(crate) const HISTORY_AT_OPEN: &str = "historyAtOpen";
 
 /// The add-on dialog open now and the live preview it drives; one at a time, since a preview owns the document.
 #[derive(Default)]

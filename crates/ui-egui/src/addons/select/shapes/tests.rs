@@ -259,3 +259,27 @@ fn another_dialog_does_not_take_a_previews_copy_as_its_shape() {
         assert!(app.session.doc().unwrap().doc.node(NodeId(sample as u64)).is_some(), "the shape exists");
     }
 }
+
+/// Review: an Undo or Redo while Replace is open may free the ids it took on opening (later art could
+/// reuse them): OK refuses and the preview's changes go.
+#[test]
+fn replace_refuses_after_the_document_went_back() {
+    let (mut app, [a, b, big]) = app();
+    let art = NodeId(
+        app.run("path.create", json!({"anchors": [{"x": 10, "y": 20}, {"x": 20, "y": 20}, {"x": 20, "y": 30}], "closed": true})).unwrap()["id"]
+            .as_u64()
+            .unwrap(),
+    );
+    let exists = |app: &VectorcraftApp, id: NodeId| app.session.doc().unwrap().doc.node(id).is_some();
+    let undo = app.session.doc().unwrap().history.undo.len();
+    app.run("select.set", json!({"ids": [art.0, a.0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Replace Matching Shapes…");
+    let id = host::dialog_id(&app);
+    host::frame(&mut app);
+    app.session.doc_mut().unwrap().history_restores += 1;
+    assert!(host::confirm(&app, id));
+    host::frame(&mut app);
+    assert_eq!(app.ui.status, "The document went back to an earlier state. Open this dialog again to go on.");
+    assert!(exists(&app, b) && exists(&app, big), "nothing replaced");
+    assert_eq!(app.session.doc().unwrap().history.undo.len(), undo);
+}
