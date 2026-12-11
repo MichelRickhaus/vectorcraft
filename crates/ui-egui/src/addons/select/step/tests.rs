@@ -182,6 +182,18 @@ fn an_undo_ends_the_stepping() {
     app.run("edit.undo", json!({})).unwrap();
     app.run("select.set", json!({"ids": next.iter().map(|i| i.0).collect::<Vec<_>>()})).unwrap();
     host::open_item(&mut app, "Selection Tools", "Replace This Match");
-    assert_eq!(app.ui.status, "An Undo ended the stepping. Open Replace Matching Shapes again to go on.");
+    assert_eq!(app.ui.status, "The document went back to an earlier state. Open Replace Matching Shapes again to go on.");
     assert!(app.session.doc().unwrap().doc.node(a).is_some(), "the undone replacement stays undone");
+}
+
+/// Review: File › Revert (which replaces the document, ids and all) ends the stepping too.
+#[test]
+fn a_revert_ends_the_stepping() {
+    let (mut app, _) = app();
+    let square = sample(&mut app);
+    let art = NodeId(app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap());
+    one_at_a_time(&mut app, square, art, "whole");
+    app.session.doc_mut().unwrap().reverts += 1;
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert_eq!(app.ui.status, "The document went back to an earlier state. Open Replace Matching Shapes again to go on.");
 }
