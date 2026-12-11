@@ -197,3 +197,15 @@ fn a_revert_ends_the_stepping() {
     host::open_item(&mut app, "Selection Tools", "Replace This Match");
     assert_eq!(app.ui.status, "The document went back to an earlier state. Open Replace Matching Shapes again to go on.");
 }
+
+/// Review: a rollback (leaving symbol editing unchanged puts the document back) ends the stepping.
+#[test]
+fn a_rollback_ends_the_stepping() {
+    let (mut app, _) = app();
+    let square = sample(&mut app);
+    let art = NodeId(app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap());
+    one_at_a_time(&mut app, square, art, "whole");
+    app.session.doc_mut().unwrap().rollbacks += 1;
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert_eq!(app.ui.status, "The document went back to an earlier state. Open Replace Matching Shapes again to go on.");
+}

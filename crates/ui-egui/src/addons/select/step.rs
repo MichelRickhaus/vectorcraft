@@ -32,9 +32,10 @@ struct Stepping {
     /// The replacement group's members when the stepping began, while it places one member a time:
     /// `pick_from` counts picks in that list, so a change to it ends the stepping.
     members: Vec<NodeId>,
-    /// The document's history restores (Undo, Redo, a history state) and File › Revert replacements
-    /// when the stepping began: one since may have freed ids the params name, so it ends the stepping.
-    restores: (u64, u64),
+    /// The document's history restores (Undo, Redo, a history state), File › Revert replacements and
+    /// rollbacks (leaving symbol editing unchanged) when the stepping began: one since may have freed
+    /// ids the params name, so it ends the stepping.
+    restores: (u64, u64, u64),
 }
 
 fn key() -> egui::Id {
@@ -74,7 +75,7 @@ fn list(app: &VectorcraftApp) -> Option<Stepping> {
             replace: None,
             pick_from: 0,
             members: vec![],
-            restores: (0, 0),
+            restores: (0, 0, 0),
         });
     }
     kept(app)
@@ -91,7 +92,7 @@ pub(crate) fn run(app: &mut VectorcraftApp, back: bool) -> Result<Value, String>
 pub(crate) fn start(app: &mut VectorcraftApp, replace: Value) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let members = members(app, &replace);
-    let restores = (st.history_restores, st.reverts);
+    let restores = (st.history_restores, st.reverts, st.rollbacks);
     let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0, members, restores };
     go(app, stepping, false)
 }
@@ -116,7 +117,7 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     let i = k.ids.iter().position(|id| *id == current).ok_or("no match selected")?;
     let mut p = k.replace.clone().unwrap_or_default();
     // An Undo since may have freed ids the params name (the replacement could be other art now).
-    if app.session.active().is_some_and(|st| (st.history_restores, st.reverts) != k.restores) {
+    if app.session.active().is_some_and(|st| (st.history_restores, st.reverts, st.rollbacks) != k.restores) {
         if let Some(ctx) = app.ui_ctx.clone() {
             ctx.data_mut(|d| d.remove::<Stepping>(key()));
         }
