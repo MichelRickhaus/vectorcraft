@@ -1572,3 +1572,54 @@ fn expand_dashes_refuses_without_dashes_and_past_the_limit() {
     s.execute("stroke.set", &json!({"dash": [50, 50]})).unwrap();
     assert_eq!(s.execute("addon.pathtools.expandDashes", &json!({})).unwrap()["dashes"], json!(1000));
 }
+
+/// Review: `changed` counts the subpaths an extend changed, not every end it was given.
+#[test]
+fn extend_counts_only_the_ends_it_changed() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let r = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "subpath": 0, "end": "end", "length": 0, "also": [{"id": b.0, "end": "end"}]}))
+        .unwrap();
+    assert_eq!(r["changed"], json!(0), "{r}");
+    let r = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": a.0, "subpath": 0, "end": "end", "length": 10, "also": [{"id": b.0, "end": "end", "factor": 0}]}),
+        )
+        .unwrap();
+    assert_eq!(r["changed"], json!(1), "a zero factor changes nothing: {r}");
+}
+
+/// Review: with Keep Shared Points Together, a subpath that loses anchors in the same batch moves
+/// none of its old anchors (their indices name others afterwards).
+#[test]
+fn shared_points_leave_a_path_that_lost_anchors_alone() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0), (110.0, 0.0)], false);
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "subpath": 0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end"}]})).unwrap();
+    let pb = path(&s, b);
+    let last = pb.subpaths[0].anchors.last().unwrap().p;
+    assert!((last.x - 90.0).abs() < 1e-6 && last.y.abs() < 1e-6, "{last:?}");
+}
+
+/// Review: the anchors one extend's paths hold together are bounded, so a long list of long
+/// spirals stops early.
+#[test]
+fn extend_bounds_the_anchors_of_a_batch() {
+    let mut s = session();
+    let first = line(&mut s, &[(0.0, 0.0), (1.0, 0.0)], false);
+    let also: Vec<Value> =
+        (0..250).map(|i| json!({"id": line(&mut s, &[(0.0, 2.0 + i as f64), (1.0, 2.0 + i as f64)], false).0, "end": "end"})).collect();
+    let e = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": first.0, "subpath": 0, "end": "end", "length": 1000, "mode": "spiral", "radius": {"fixed": 1}, "winding": 0.001, "also": also}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("1000000 anchors"), "{e}");
+}

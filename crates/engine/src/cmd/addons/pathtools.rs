@@ -443,6 +443,9 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     // each path's own length. One that can't be shortened that much is left as it is.
     let share = switch_or(p, "share", false, C)?;
     let own = subpath_length(&sp);
+    // The anchors the batch makes, bounded as it goes so a long list of long spirals stops early.
+    let mut anchors = new.anchors.len();
+    let mut changed = usize::from(new != sp);
     let mut changes = vec![(id, si, new)];
     let mut skipped = 0usize;
     if let Some(also) = p.get("also").filter(|v| !v.is_null()) {
@@ -461,7 +464,14 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
             }
             let by = factor * if share && own > 0.0 { length * subpath_length(&osp) / own } else { length };
             match pt::extend_open_bent(&osp, ostart, by, mode, &bend) {
-                Some(n) => changes.push((oid, osi, n)),
+                Some(n) => {
+                    anchors = anchors.saturating_add(n.anchors.len());
+                    if anchors > MAX_BATCH_ANCHORS {
+                        return Err(bad(C, format!("the changed paths would hold more than {MAX_BATCH_ANCHORS} anchors")));
+                    }
+                    changed += usize::from(n != osp);
+                    changes.push((oid, osi, n));
+                }
                 None => skipped += 1,
             }
         }
@@ -469,7 +479,7 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     set_subpaths(s, "Extend Path", changes.clone())?;
     let mut r = json!({ "id": id.0, "length": length });
     if p.get("also").is_some_and(|v| !v.is_null()) {
-        r["changed"] = json!(changes.len());
+        r["changed"] = json!(changed);
         r["skipped"] = json!(skipped);
     }
     Ok(r)
@@ -477,6 +487,8 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The most other ends one extend changes with it.
 const MAX_ALSO: usize = 10_000;
+/// The most anchors the paths one extend changes may hold together.
+const MAX_BATCH_ANCHORS: usize = 1_000_000;
 
 /// Put each new subpath in place as one step labelled `label`, with what Keep Shared Points
 /// Together moves too; the paths' direct selection goes.

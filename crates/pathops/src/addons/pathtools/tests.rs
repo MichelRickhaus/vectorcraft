@@ -814,3 +814,43 @@ fn an_open_end_a_hair_off_another_path_still_meets_it() {
     let floor = PathData::single(line(&[(150.0, 50.0), (250.0, 50.0)], false));
     assert!(crossings_on(&floor, &[&wedge]).unwrap().is_empty() && crossings_on(&wedge, &[&floor]).unwrap().is_empty());
 }
+
+/// Review: a spiral can wind further than twice the distance to the pointer before it passes it;
+/// the length to a point on a long spiral is found all the same.
+#[test]
+fn the_length_to_a_point_far_along_a_spiral_is_found() {
+    let sp = line(&[(-100.0, 0.0), (0.0, 0.0)], false);
+    let bend = Bend { radius: Radius::Fixed(100.0), straight: None, reverse: false, winding: Bend::default().winding };
+    let ext = extend_open_bent(&sp, false, 220.0, ExtendMode::Spiral, &bend).unwrap();
+    let to = ext.anchors.last().unwrap().p;
+    let len = extend_length_to_bent(&sp, false, to, ExtendMode::Spiral, &bend).unwrap();
+    assert!(near(len, 220.0, 0.5), "{len}");
+}
+
+/// Review: the radius limit applies to the radius chosen, so a nearly straight end keeps its turn:
+/// a fixed radius bends the way the end curves, and a scaled one still bends.
+#[test]
+fn a_nearly_straight_end_keeps_its_turn() {
+    // From (0, 0) to (1000, 0), bulging by `h`: |h| 0.0001 gives a radius in the millions.
+    let curve = |h: f64| {
+        let mut s = line(&[(0.0, 0.0), (1000.0, 0.0)], false);
+        s.anchors[0].h_out = pt(333.0, h);
+        s.anchors[1].h_in = pt(667.0, h);
+        s
+    };
+    // Which side of the straight carry-on the end of an extension 100 pt long lies, and how far.
+    let side = |s: &SubPath, radius: Radius| {
+        let bend = Bend { radius, straight: None, reverse: false, winding: Bend::default().winding };
+        let e = extend_open_bent(s, false, 100.0, ExtendMode::Arc, &bend).unwrap();
+        e.anchors.last().unwrap().p.y
+    };
+    for h in [0.0001, -0.0001] {
+        let (small, big) = (curve(h), curve(h * 1e5));
+        let (a, b) = (side(&small, Radius::Fixed(30.0)), side(&big, Radius::Fixed(30.0)));
+        assert!(a.signum() == b.signum() && a.abs() > 1.0, "fixed: bulge {h}: {a} vs {b}");
+        // A bulge of 0.08 pt over 1000 pt: a radius of about 2,000,000 pt, past the limit, scaled
+        // to about 20,000 pt.
+        let shallow = curve(h.signum() * 0.08);
+        assert!(side(&shallow, Radius::Scale(0.01)).abs() > 0.1, "scaled: bulge {h} bends");
+    }
+}

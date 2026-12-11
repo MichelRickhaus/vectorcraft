@@ -150,14 +150,26 @@ pub fn extend_length_to_bent(sp: &SubPath, at_start: bool, to: Point, mode: Exte
     }
     let total = length(&s);
     let end = s.anchors.last()?.p;
-    // Long enough to reach past the pointer; the original stays a prefix of the result.
-    let probe = (to.distance(end) * 2.0).max(1.0);
-    let ext = extend_open_bent(&s, false, probe, mode, bend)?;
-    let (seg, t, _) = nearest_on(&ext, to)?;
-    let before: f64 = (0..seg).map(|k| ext.segment(k).arclen(ACCURACY)).sum();
-    let along = before + ext.segment(seg).subsegment(0.0..t).arclen(ACCURACY);
-    Some((along - total).max(MIN_LEFT - total))
+    // Long enough to reach past the pointer; the original stays a prefix of the result. A spiral
+    // can wind further than twice the distance before it passes the pointer: while the nearest
+    // point is the probe's tip, a longer probe is tried (up to the longest extension allowed).
+    let mut probe = (to.distance(end) * 2.0).max(1.0);
+    loop {
+        let ext = extend_open_bent(&s, false, probe, mode, bend)?;
+        let (seg, t, _) = nearest_on(&ext, to)?;
+        let before: f64 = (0..seg).map(|k| ext.segment(k).arclen(ACCURACY)).sum();
+        let along = before + ext.segment(seg).subsegment(0.0..t).arclen(ACCURACY);
+        let at_tip = along >= total + probe - 1e-6 * probe.max(1.0);
+        if !at_tip || probe >= MAX_PROBE {
+            // At most to just over what shortening leaves ([`trim_end`] refuses MIN_LEFT itself).
+            return Some((along - total).max(2.0 * MIN_LEFT - total));
+        }
+        probe = (probe * 2.0).min(MAX_PROBE);
+    }
 }
+
+/// The longest probe [`extend_length_to_bent`] tries.
+const MAX_PROBE: f64 = 1_000_000.0;
 
 /// `sp` with `cut` pt taken off its end.
 fn trim_end(sp: &SubPath, cut: f64) -> Option<SubPath> {
@@ -243,21 +255,22 @@ fn rot(v: Vec2, a: f64) -> Vec2 {
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// The signed radius the end of `c` curves with (positive turning x toward y); `None` where it is
-/// straight.
+/// The signed radius the end of `c` curves with (positive turning x toward y), however large;
+/// `None` where it is straight.
 fn end_radius(c: &CubicBez) -> Option<f64> {
-    signed_radius(c.eval(0.96), c.eval(0.98), c.p3).filter(|r| r.abs() <= MAX_RADIUS)
+    signed_radius(c.eval(0.96), c.eval(0.98), c.p3)
 }
 
 /// The signed radius an arc or a spiral leaving the end of `c` starts with, as `bend` says;
 /// `None` to carry on straight.
 fn radius_of(c: &CubicBez, bend: &Bend) -> Option<f64> {
+    // The end's own radius keeps its sign however large; the limit applies to the radius chosen.
     let own = end_radius(c);
     let r = match (bend.radius, own) {
-        (Radius::Match, Some(r)) => r,
+        (Radius::Match, Some(r)) if r.abs() <= MAX_RADIUS => r,
         (Radius::Scale(f), Some(r)) => r * f,
         (Radius::Fixed(x), _) => x.copysign(own.unwrap_or(1.0)),
-        (_, None) => bend.straight?,
+        (_, _) => bend.straight?,
     };
     let r = if bend.reverse { -r } else { r };
     (r.is_finite() && r.abs() > TINY && r.abs() <= MAX_RADIUS).then_some(r)

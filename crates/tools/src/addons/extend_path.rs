@@ -97,6 +97,9 @@ struct Drag {
     snapped: Option<Point>,
     snaps: Vec<(f64, Point)>,
     also: Vec<(NodeId, usize, bool)>,
+    /// The pointer and keys held at the last move, so an option changed during the drag works the
+    /// length out again at once.
+    at: Option<(Point, Mods)>,
 }
 
 pub struct ExtendPathTool {
@@ -216,23 +219,30 @@ impl ExtendPathTool {
         let Some(ext) = extend_open_bent(&end.sp, end.start, cx.tol(PROBE_PX), self.mode, &self.bend()) else { return vec![] };
         let Some(tail) = tail_of(&end.sp, &ext, end.start) else { return vec![] };
         let tail_path = PathData::single(tail.clone());
+        // The paths as the drag found them, not as the preview has changed them.
+        let doc = cx.interaction_doc.unwrap_or(cx.doc);
         let mut others: Vec<&PathData> = vec![];
-        cx.doc.walk(|n| {
+        doc.walk(|n| {
             if let NodeKind::Path { path, guide: false, .. } = &n.kind
-                && cx.doc.is_visible(n.id)
+                && doc.is_visible(n.id)
             {
                 others.push(path);
             }
         });
         let Some(places) = pt::crossings_on(&tail_path, &others) else { return vec![] };
         let lens: Vec<f64> = (0..tail.segment_count()).map(|i| kurbo::ParamCurveArclen::arclen(&tail.segment(i), 1e-3)).collect();
+        // A stretched last curve (no anchor added) shows whole: the length runs from the old end,
+        // so its old length comes off.
+        let stretched = ext.anchors.len() <= end.sp.anchors.len();
+        let last = if end.start { 0 } else { end.sp.segment_count().saturating_sub(1) };
+        let old = if stretched { kurbo::ParamCurveArclen::arclen(&end.sp.segment(last), 1e-3) } else { 0.0 };
         let near = cx.tol(1.0);
         let mut out: Vec<(f64, Point)> = places
             .iter()
             .map(|&(_, seg, t)| {
                 let c = tail.segment(seg);
                 let along = lens[..seg].iter().sum::<f64>() + kurbo::ParamCurveArclen::arclen(&kurbo::ParamCurve::subsegment(&c, 0.0..t), 1e-3);
-                (along, kurbo::ParamCurve::eval(&c, t))
+                (along - old, kurbo::ParamCurve::eval(&c, t))
             })
             // Where the extension leaves its own path is no crossing.
             .filter(|(along, _)| *along > near)
@@ -291,7 +301,8 @@ impl ExtendPathTool {
             let step = if self.on("percent") { own * 0.05 } else { inc };
             if step > 0.0 && step.is_finite() {
                 let stepped = if self.on("constrainTotal") { ((own + len) / step).round() * step - own } else { (len / step).round() * step };
-                return (stepped.max(1e-3 - own), None);
+                // Shortened at most to just over what Extend Path leaves (more is refused).
+                return (stepped.max(2e-3 - own), None);
             }
         }
         (len, None)
@@ -361,6 +372,10 @@ impl ExtendPathTool {
     fn redo(&mut self, cx: &ToolContext) {
         if let Some(mut d) = self.drag.take() {
             d.snaps = self.crossings(cx, &d.end);
+            // The length and its snap follow the options now in force (stepping, crossings).
+            if let Some((p, mods)) = d.at {
+                (d.length, d.snapped) = self.length_at(cx, &d, p, mods);
+            }
             self.drag = Some(d);
         }
     }
@@ -418,7 +433,7 @@ impl Tool for ExtendPathTool {
                 self.forced = false;
                 let snaps = self.crossings(cx, &end);
                 let also = self.also(cx, &end);
-                self.drag = Some(Drag { end, length: 0.0, snapped: None, snaps, also });
+                self.drag = Some(Drag { end, length: 0.0, snapped: None, snaps, also, at: None });
                 vec![Action::Begin(LABEL.into())]
             }
             PointerKind::Drag | PointerKind::Up if self.marquee.is_some() => {
@@ -440,6 +455,7 @@ impl Tool for ExtendPathTool {
                 let (length, snapped) = self.length_at(cx, &drag, ev.pos, ev.mods);
                 drag.length = length;
                 drag.snapped = snapped;
+                drag.at = Some((ev.pos, ev.mods));
                 let preview = Action::Preview("addon.pathtools.extend".into(), self.params(&drag));
                 if ev.kind == PointerKind::Drag {
                     self.drag = Some(drag);
@@ -881,5 +897,75 @@ mod tests {
         t.key(&cx, ToolKey::Escape, Mods::default());
         assert_eq!(t.key(&cx, ToolKey::Enter, Mods::default()), vec![Action::Dialog(OPTIONS_DIALOG.into(), json!({}))]);
         assert!(!t.claims_key(&cx, ToolKey::Letter('a')), "outside a drag A is the shortcuts'");
+    }
+
+    /// Review: in Stretch Curve mode (no anchor added) a crossing's length runs from the old end,
+    /// so a drag near the upright snaps to it.
+    #[test]
+    fn a_stretched_curve_snaps_at_the_crossing_length() {
+        let (d, _, _) = doc_with_line_and_upright();
+        let (sel, p) = (Selection::default(), paint());
+        let cx = cx(&d, &sel, &p);
+        let mut t = ExtendPathTool::default();
+        t.set_option("mode", &json!("bezier"));
+        t.pointer(&cx, &ev(PointerKind::Down, 200.0, 100.0));
+        let near = t.pointer(&cx, &ev(PointerKind::Drag, 257.0, 100.0));
+        assert!((length_of_preview(&near) - 60.0).abs() < 1e-3, "snapped onto the upright: {near:?}");
+    }
+
+    /// Review: the crossings are read from the paths as the drag found them, not as a preview has
+    /// changed them, so H (which works the drag out again) changes no snapping.
+    #[test]
+    fn crossings_come_from_the_paths_as_the_drag_began() {
+        // The upright stops short of the line, and a preview has carried it across.
+        let upright_to = |y: f64| {
+            let (mut d, _) = doc_with_line();
+            let l = d.layers[0].id;
+            let up = d.alloc_id();
+            let sp = SubPath::polyline(&[Point::new(260.0, 50.0), Point::new(260.0, y)], false);
+            d.insert(Some(l), 1, Node::path(up, PathData::single(sp), Appearance::default_art())).unwrap();
+            d
+        };
+        let (d, shown) = (upright_to(90.0), upright_to(130.0));
+        let (sel, p) = (Selection::default(), paint());
+        let mut t = ExtendPathTool::default();
+        t.pointer(&cx(&d, &sel, &p), &ev(PointerKind::Down, 200.0, 100.0));
+        let mut during = cx(&shown, &sel, &p);
+        during.interaction_doc = Some(&d);
+        t.key(&during, ToolKey::Letter('h'), Mods::default());
+        let at = t.pointer(&during, &ev(PointerKind::Drag, 256.0, 100.0));
+        assert!((length_of_preview(&at) - 56.0).abs() < 1e-3, "no crossing to snap to: {at:?}");
+    }
+
+    /// Review: stepped shortening stops just over what Extend Path leaves, so the preview is one
+    /// the command takes.
+    #[test]
+    fn stepped_shortening_stays_within_what_the_command_takes() {
+        let (d, _) = doc_with_line();
+        let (sel, p) = (Selection::default(), paint());
+        let cx = cx(&d, &sel, &p);
+        let mut t = ExtendPathTool::default();
+        t.set_option("intersections", &json!(false));
+        t.set_option("constrain", &json!(true));
+        t.set_option("percent", &json!(true));
+        t.pointer(&cx, &ev(PointerKind::Down, 200.0, 100.0));
+        let len = length_of_preview(&t.pointer(&cx, &ev(PointerKind::Drag, 102.0, 100.0)));
+        let sp = SubPath::polyline(&[Point::new(100.0, 100.0), Point::new(200.0, 100.0)], false);
+        assert!(pt::extend_open_bent(&sp, false, len, ExtendMode::Straight, &Bend::default()).is_some(), "{len}");
+    }
+
+    /// Review: an option changed during a drag (C, stepping) works the length out again at once.
+    #[test]
+    fn a_stepping_change_during_a_drag_shows_at_once() {
+        let (d, _) = doc_with_line();
+        let (sel, p) = (Selection::default(), paint());
+        let cx = cx(&d, &sel, &p);
+        let mut t = ExtendPathTool::default();
+        t.set_option("intersections", &json!(false));
+        t.set_option("percent", &json!(true));
+        t.pointer(&cx, &ev(PointerKind::Down, 200.0, 100.0));
+        assert!((length_of_preview(&t.pointer(&cx, &ev(PointerKind::Drag, 223.0, 100.0))) - 23.0).abs() < 1e-3);
+        let stepped = t.key(&cx, ToolKey::Letter('c'), Mods::default());
+        assert!((length_of_preview(&stepped) - 25.0).abs() < 1e-3, "{stepped:?}");
     }
 }

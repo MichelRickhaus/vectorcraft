@@ -112,10 +112,17 @@ pub(super) fn shared_points<'a>(s: &Session, changed: impl IntoIterator<Item = (
     let tol = options["tolerance"].as_f64().unwrap_or(pt::COINCIDENCE);
     let d = &s.doc()?.doc;
     let mut moved: BTreeSet<(NodeId, AnchorRef)> = BTreeSet::new();
+    // Subpaths whose anchors change in number: their old indices name other anchors afterwards, so
+    // they move none.
+    let mut frozen: BTreeSet<(NodeId, usize)> = BTreeSet::new();
     let mut from: Vec<(Point, Vec2)> = vec![];
     for (id, new) in changed {
         let Some(old) = d.node(id).and_then(|n| n.path_data()) else { continue };
-        for (si, (o, n)) in old.subpaths.iter().zip(&new.subpaths).enumerate().filter(|(_, (o, n))| o.anchors.len() == n.anchors.len()) {
+        for (si, (o, n)) in old.subpaths.iter().zip(&new.subpaths).enumerate() {
+            if o.anchors.len() != n.anchors.len() {
+                frozen.insert((id, si));
+                continue;
+            }
             for (ai, (x, y)) in o.anchors.iter().zip(&n.anchors).enumerate().filter(|(_, (x, y))| x.p != y.p) {
                 moved.insert((id, (si, ai)));
                 from.push((x.p, y.p - x.p));
@@ -134,6 +141,9 @@ pub(super) fn shared_points<'a>(s: &Session, changed: impl IntoIterator<Item = (
             return;
         }
         for (si, ai, a) in path.anchors() {
+            if frozen.contains(&(n.id, si)) {
+                continue;
+            }
             let start = from.partition_point(|(p, _)| p.x < a.p.x - tol);
             let mut near = from.iter().skip(start).take_while(|(p, _)| p.x <= a.p.x + tol);
             if let Some((_, by)) = near.find(|(p, _)| p.distance(a.p) <= tol)
