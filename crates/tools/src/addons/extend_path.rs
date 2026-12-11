@@ -338,7 +338,8 @@ impl ExtendPathTool {
                 p["winding"] = json!(self.winding);
             }
         }
-        if !drag.also.is_empty() {
+        // The switch as it is now: `tool.setOption` may have turned it off during the drag.
+        if self.on("all") && !drag.also.is_empty() {
             let vary = self.on("vary").then_some(self.variation / 100.0);
             p["also"] = drag
                 .also
@@ -830,6 +831,22 @@ mod tests {
         let Some(Action::Preview(_, params)) = drag.first() else { panic!("{drag:?}") };
         assert!(params.get("also").is_none());
         assert_eq!(t.options()["all"], json!(false));
+    }
+
+    /// Review: `all` turned off through the option setter during a drag leaves the others alone too.
+    #[test]
+    fn all_turned_off_by_the_setter_during_a_drag_changes_only_the_dragged_path() {
+        let (d, id, up) = doc_with_line_and_upright();
+        let sel = Selection { objects: vec![id, up], ..Selection::default() };
+        let p = paint();
+        let cx = cx(&d, &sel, &p);
+        let mut t = ExtendPathTool::default();
+        t.set_option("intersections", &json!(false));
+        t.pointer(&cx, &ev(PointerKind::Down, 200.0, 100.0));
+        t.set_option("all", &json!(false));
+        let up_ev = t.pointer(&cx, &ev(PointerKind::Up, 230.0, 100.0));
+        let Some(Action::Preview(_, params)) = up_ev.first() else { panic!("{up_ev:?}") };
+        assert!(params.get("also").is_none(), "{params}");
     }
 
     /// Past the limit, a drag changes only the dragged path and says why, rather than some of the others.
