@@ -477,6 +477,8 @@ impl Tool for ExtendPathTool {
 
     fn key(&mut self, cx: &ToolContext, key: ToolKey, _mods: Mods) -> Vec<Action> {
         let dragging = self.drag.is_some();
+        // A turned on over more paths than a drag changes together: said as on pointer down.
+        let mut too_many = false;
         if key == ToolKey::Escape && self.marquee.take().is_some() {
             return vec![];
         }
@@ -489,12 +491,10 @@ impl Tool for ExtendPathTool {
             ToolKey::Letter('e') => self.mode = next(&ExtendMode::ALL, self.mode),
             ToolKey::Letter('a') if dragging => {
                 self.flip("all");
-                let also = match &self.drag {
-                    Some(d) => self.also(cx, &d.end).unwrap_or_default(),
-                    None => vec![],
-                };
+                let also = self.drag.as_ref().and_then(|d| self.also(cx, &d.end));
+                too_many = also.is_none();
                 if let Some(d) = self.drag.as_mut() {
-                    d.also = also;
+                    d.also = also.unwrap_or_default();
                 }
             }
             ToolKey::Letter('c') if dragging => self.flip("constrain"),
@@ -530,14 +530,18 @@ impl Tool for ExtendPathTool {
         }
         // A change of shape or bend moves the crossings, and the preview shows it at once, at the length
         // dragged so far.
+        let mut acts = vec![];
         if dragging {
             self.redo(cx);
             // Once the pointer has moved, at any length (back to none shows the path as it was).
             if let Some(d) = self.drag.as_ref().filter(|d| d.at.is_some()) {
-                return vec![Action::Preview("addon.pathtools.extend".into(), self.params(d))];
+                acts.push(Action::Preview("addon.pathtools.extend".into(), self.params(d)));
             }
         }
-        vec![]
+        if too_many {
+            acts.push(Action::Status(TOO_MANY.into()));
+        }
+        acts
     }
 
     fn claims_key(&self, _cx: &ToolContext, key: ToolKey) -> bool {
@@ -852,6 +856,10 @@ mod tests {
         let Some(Action::Preview(_, params)) = drag.first() else { panic!("{drag:?}") };
         assert!(params.get("also").is_none(), "none of the others: {:?}", params.get("also").map(|a| a.as_array().map(Vec::len)));
         assert_eq!(params["id"], json!(id.0));
+        // A off and on again during the drag says so again.
+        t.key(&cx, ToolKey::Letter('a'), Mods::default());
+        let on = t.key(&cx, ToolKey::Letter('a'), Mods::default());
+        assert!(matches!(on.as_slice(), [Action::Preview(_, p), Action::Status(m)] if p.get("also").is_none() && m == TOO_MANY), "{on:?}");
     }
 
     /// With Q on, each other path's change varies at random within the most variation, the same in
