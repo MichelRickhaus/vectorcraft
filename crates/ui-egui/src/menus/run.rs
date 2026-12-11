@@ -372,6 +372,7 @@ fn run_ui_part3(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result<
                 _ => Err("no such view".into()),
             }
         }
+        id if crate::addons::select::saved::slot(id).is_some() => crate::addons::select::saved::run(app, id),
         id if saved_selection_slot(id).is_some() => match saved_selection_name(app, id) {
             Some(name) => app.run("select.recall", json!({ "name": name })),
             None => Err("no such saved selection".into()),
@@ -833,6 +834,9 @@ fn run_ui_part6(app: &mut VectorcraftApp, id: &str, p: &Value) -> Option<Result<
         crate::addons::pathtools::corner::COMMAND => crate::addons::pathtools::corner::open(app),
         crate::addons::pathtools::shared_edge::COMMAND => crate::addons::pathtools::shared_edge::open(app),
         crate::addons::arrange::ZOOM => crate::addons::arrange::zoom(app),
+        crate::addons::select::step::NEXT => crate::addons::select::step::run(app, false),
+        crate::addons::select::step::REPLACE => crate::addons::select::step::replace(app),
+        crate::addons::select::step::PREVIOUS => crate::addons::select::step::run(app, true),
         crate::addons::select::link_status::COMMAND => crate::addons::select::link_status::run(app, p),
         crate::addons::document::SAVE_COPY => crate::addons::document::save_copy(app, p),
         crate::addons::document::EXPORT_ALL => crate::addons::document::export_all(app, p),

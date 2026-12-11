@@ -74,6 +74,7 @@ fn slot_label(app: &VectorcraftApp, id: &str) -> Option<String> {
         }
         id if saved_view_slot(id).is_some() => saved_view(app, id).map(|v| v.name.clone()).unwrap_or_else(|| "—".into()),
         id if saved_selection_slot(id).is_some() => saved_selection_name(app, id).unwrap_or_else(|| "—".into()),
+        id if crate::addons::select::saved::slot(id).is_some() => crate::addons::select::saved::name(app, id).unwrap_or_else(|| "—".into()),
         id if id.starts_with("file.openRecent") => recent_slot(app, id)
             .map(|p| std::path::Path::new(p).file_name().map_or(p.clone(), |f| f.to_string_lossy().to_string()))
             .unwrap_or_else(|| "—".into()),
@@ -167,6 +168,7 @@ pub(crate) fn shows_a_name(id: &str, label: &str) -> bool {
     ];
     SLOTS.iter().any(|s| id.starts_with(s))
         || saved_selection_slot(id).is_some()
+        || crate::addons::select::saved::slot(id).is_some()
         || matches!(
             id,
             "text.setStyle"
