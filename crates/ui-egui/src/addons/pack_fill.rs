@@ -178,6 +178,8 @@ pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
         "scaleStrokes": app.session.prefs.scale_strokes,
     });
     if let Some(kept) = &fill {
+        // A fill keeps only the settings it was given: the others are the command's defaults.
+        defaults["copies"] = json!(1);
         fields_of_fill(kept, &mut defaults);
     }
     let mut fields = crate::dialogs::form::fields_of(&rows(), defaults.as_object().ok_or("no defaults")?);

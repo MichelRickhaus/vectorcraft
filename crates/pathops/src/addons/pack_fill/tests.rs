@@ -80,7 +80,7 @@ fn kept_apart_by_outline_no_copies_overlap_or_cross_the_edge() {
     }
     // Far more than fit: some are left out.
     let crowded = pack(&r, &[bar()], &PackOptions { scale: 6.0, ..o });
-    assert!(crowded.len() < 120, "{} placed", crowded.len());
+    assert!(!crowded.is_empty() && crowded.len() < 120, "{} placed", crowded.len());
 }
 
 #[test]
@@ -95,4 +95,25 @@ fn each_variation_leaves_the_others_as_they_were() {
     assert!(turned.iter().all(|p| p.angle.abs() <= 45.0 && p.opacity.is_some_and(|o| (0.2..=0.9).contains(&o))));
     let stepped = pack(&r, &[bar()], &PackOptions { vary_rotation: 90.0, rotation_step: 45.0, ..opts(40) });
     assert!(stepped.iter().all(|p| (p.angle / 45.0 - (p.angle / 45.0).round()).abs() < 1e-9));
+}
+
+/// Review: a hull over a whole hole is not inside, though its corners are and no edge crosses the
+/// outline; one away from the hole still is.
+#[test]
+fn a_hull_over_a_hole_is_not_inside() {
+    let mut p = BezPath::new();
+    p.move_to((0.0, 0.0));
+    p.line_to((200.0, 0.0));
+    p.line_to((200.0, 200.0));
+    p.line_to((0.0, 200.0));
+    p.close_path();
+    p.move_to((40.0, 40.0));
+    p.line_to((40.0, 60.0));
+    p.line_to((60.0, 60.0));
+    p.line_to((60.0, 40.0));
+    p.close_path();
+    let r = Region::new(&p, false).unwrap();
+    let square = |cx: f64, cy: f64| [(-40.0, -40.0), (40.0, -40.0), (40.0, 40.0), (-40.0, 40.0)].map(|(x, y)| Point::new(cx + x, cy + y));
+    assert!(!inside(&r, &square(73.324, 62.893)), "covers the hole");
+    assert!(inside(&r, &square(150.0, 150.0)), "beside the hole");
 }

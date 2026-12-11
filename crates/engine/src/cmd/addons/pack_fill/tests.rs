@@ -175,3 +175,77 @@ fn a_fill_is_saved_with_its_settings() {
     assert_eq!(back, n);
     assert_eq!(back.pack_fill().unwrap().params["seed"], json!(7));
 }
+
+/// Review: the copies' objects together are bounded, as Step and Repeat's are.
+#[test]
+fn a_fill_holding_too_many_objects_is_refused() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    let shape = id(&s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 300, "height": 300})).unwrap());
+    let dots: Vec<u64> =
+        (0..30).map(|i| id(&s.execute("shape.ellipse", &json!({"x": 400 + i, "y": 20, "width": 2, "height": 2})).unwrap()).0).collect();
+    s.execute("select.set", &json!({"ids": dots})).unwrap();
+    let group = id(&s.execute("object.group", &json!({})).unwrap_or_else(|_| json!({"id": 0})));
+    let group = if group.0 == 0 { s.doc().unwrap().selection.objects[0] } else { group };
+    s.execute("select.set", &json!({"ids": [shape.0, group.0]})).unwrap();
+    let e = s.execute("addon.packFill.make", &json!({"copies": 9999})).unwrap_err().to_string();
+    assert!(e.contains("250000 objects"), "{e}");
+}
+
+/// Review: kept apart by outline, a stroke counts: a small path with a stroke wider than the shape
+/// gets no copy.
+#[test]
+fn a_stroke_counts_in_the_outline() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    let shape = id(&s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 100, "height": 100})).unwrap());
+    let piece = id(&s.execute("shape.rectangle", &json!({"x": 300, "y": 20, "width": 10, "height": 10})).unwrap());
+    s.execute("select.set", &json!({"ids": [piece.0]})).unwrap();
+    s.execute("stroke.set", &json!({"weight": 100})).unwrap();
+    s.execute("select.set", &json!({"ids": [shape.0, piece.0]})).unwrap();
+    let r = s.execute("addon.packFill.make", &json!({"copies": 3, "method": "outlines"})).unwrap();
+    assert_eq!(r["placed"], json!(0), "{r}");
+}
+
+/// Review: a fill whose pieces group was renamed is still a fill.
+#[test]
+fn a_renamed_pieces_group_keeps_the_fill() {
+    let (mut s, _, _) = setup();
+    let g = id(&s.execute("addon.packFill.make", &json!({"copies": 5, "seed": 3})).unwrap());
+    let pieces = s.doc().unwrap().doc.node(g).unwrap().children().unwrap()[0].id;
+    s.execute("object.setProps", &json!({"id": pieces.0, "name": "Sources"})).unwrap();
+    s.execute("select.set", &json!({"ids": [g.0]})).unwrap();
+    let r = s.execute("addon.packFill.edit", &json!({"id": g.0, "copies": 2})).unwrap();
+    assert_eq!(r["asked"], json!(4), "{r}");
+}
+
+/// Review: the pieces count in the fill's bounds once their eye is on.
+#[test]
+fn visible_pieces_count_in_the_bounds() {
+    let (mut s, _, _) = setup();
+    let g = id(&s.execute("addon.packFill.make", &json!({"copies": 5, "seed": 3})).unwrap());
+    let hidden = s.doc().unwrap().doc.node(g).unwrap().geometric_bounds().unwrap();
+    assert!(hidden.x1 <= 300.5, "pieces left out while hidden: {hidden:?}");
+    let pieces = s.doc().unwrap().doc.node(g).unwrap().children().unwrap()[0].id;
+    s.execute("object.setProps", &json!({"id": pieces.0, "visible": true})).unwrap();
+    let shown = s.doc().unwrap().doc.node(g).unwrap().geometric_bounds().unwrap();
+    assert!(shown.x1 >= 469.5, "pieces counted once shown: {shown:?}");
+}
+
+/// Review: kept apart by outline, a copy of pixel-aligned art stays where it fits (no snap moves it
+/// out of the shape).
+#[test]
+fn pixel_aligned_copies_stay_where_they_fit() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    let shape = id(&s.execute("shape.rectangle", &json!({"x": 0.4, "y": 0.4, "width": 1.2, "height": 1.2})).unwrap());
+    let unit = id(&s.execute("shape.rectangle", &json!({"x": 300, "y": 20, "width": 1, "height": 1})).unwrap());
+    s.execute("select.set", &json!({"ids": [unit.0]})).unwrap();
+    s.execute("stroke.set", &json!({"weight": 0})).unwrap_or_default();
+    s.execute("object.setPixelAligned", &json!({"id": unit.0})).unwrap();
+    s.execute("select.set", &json!({"ids": [shape.0, unit.0]})).unwrap();
+    let r = s.execute("addon.packFill.make", &json!({"copies": 1, "seed": 58, "evenness": 1, "method": "outlines"})).unwrap();
+    for b in copies(&s, id(&r)) {
+        assert!(b.x0 >= 0.4 - 1e-9 && b.y0 >= 0.4 - 1e-9 && b.x1 <= 1.6 + 1e-9 && b.y1 <= 1.6 + 1e-9, "{b:?} out of the shape ({r})");
+    }
+}

@@ -386,7 +386,9 @@ impl Node {
     pub fn editing_children(&self) -> &[Arc<Node>] {
         let children = self.children().map(Vec::as_slice).unwrap_or_default();
         let trace_source = !self.trace_view().shows_source() && self.trace_source().is_some_and(|n| !n.visible);
-        let skip = usize::from(self.extras().shaper.is_some() || trace_source || self.pack_fill().is_some());
+        // A live fill's pieces count only once their eye is on.
+        let fill_pieces = self.pack_fill().is_some() && children.first().is_some_and(|n| !n.visible);
+        let skip = usize::from(self.extras().shaper.is_some() || trace_source || fill_pieces);
         children.get(skip..).unwrap_or_default()
     }
 

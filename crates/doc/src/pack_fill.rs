@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::node::{Node, NodeKind};
 
-/// Name of the hidden group of pieces, the first child of a live fill.
+/// Name given to the hidden group of pieces, the first child of a live fill (a label only).
 pub const PIECES: &str = "Fill Pieces";
 
 /// The settings of a live fill ([`crate::NodeExtras::pack_fill`]).
@@ -24,6 +24,7 @@ impl Node {
         let spec = self.extras().pack_fill.as_deref()?;
         let NodeKind::Group { children, clip: false } = &self.kind else { return None };
         let first = children.first()?;
-        (matches!(first.kind, NodeKind::Group { .. }) && first.name.as_deref() == Some(PIECES) && children.len() >= 2).then_some(spec)
+        // The settings mark the fill; the pieces group's name is only its label, which a rename may change.
+        (matches!(first.kind, NodeKind::Group { .. }) && children.len() >= 2).then_some(spec)
     }
 }

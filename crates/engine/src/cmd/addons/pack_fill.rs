@@ -14,7 +14,7 @@ use std::sync::Arc;
 use craft_geom::{Affine, FillRule, Vec2};
 use serde_json::{Value, json};
 use vectorcraft_doc::pack_fill::{PIECES, PackFillSpec};
-use vectorcraft_doc::{Document, Node, NodeId, NodeKind};
+use vectorcraft_doc::{Document, Node, NodeId, NodeKind, SymbolBoxes};
 use vectorcraft_pathops::addons::pack_fill::{PackOptions, Piece, Region, pack};
 
 use super::super::edit::selected_roots;
@@ -37,6 +37,8 @@ macro_rules! settings {
 }
 /// The most copies in one fill.
 pub const MAX_COPIES: f64 = 9999.0;
+/// The most objects one fill's copies may hold together, as Step and Repeat allows.
+const MAX_COPIED_OBJECTS: usize = 250_000;
 
 /// The add-on's commands.
 pub fn specs() -> Vec<CommandSpec> {
@@ -114,9 +116,16 @@ fn region_of(n: &Node) -> Option<Region> {
     Region::new(&path, rule == FillRule::EvenOdd)
 }
 
-/// The points of `n`'s outline (its paths flattened; the corners of its box for other art),
-/// measured from `centre`.
-fn outline_points(n: &Node, centre: craft_geom::Point, out: &mut Vec<Vec2>) {
+/// The corners of `b` measured from `centre`.
+fn corners(b: craft_geom::Rect, centre: craft_geom::Point, out: &mut Vec<Vec2>) {
+    out.extend(
+        [b.origin(), craft_geom::Point::new(b.x1, b.y0), craft_geom::Point::new(b.x1, b.y1), craft_geom::Point::new(b.x0, b.y1)].map(|p| p - centre),
+    );
+}
+
+/// The points of `n`'s outline (its paths flattened, with the box of what a stroke or effect
+/// paints past them; the corners of its painted box for other art), measured from `centre`.
+fn outline_points(n: &Node, centre: craft_geom::Point, symbols: &SymbolBoxes, out: &mut Vec<Vec2>) {
     match &n.kind {
         NodeKind::Path { path, .. } => {
             let tol = 0.05;
@@ -124,19 +133,22 @@ fn outline_points(n: &Node, centre: craft_geom::Point, out: &mut Vec<Vec2>) {
                 kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => out.push(p - centre),
                 _ => {}
             });
+            // A stroke paints past the path: its painted box keeps copies apart and inside.
+            if let (Some(v), Some(g)) = (n.visual_bounds_with(symbols), n.geometric_bounds_with(symbols))
+                && v != g
+            {
+                corners(v, centre, out);
+            }
         }
         _ => match n.children() {
             Some(children) if matches!(n.kind, NodeKind::Group { .. } | NodeKind::Compound { .. }) => {
                 for c in children {
-                    outline_points(c, centre, out);
+                    outline_points(c, centre, symbols, out);
                 }
             }
             _ => {
-                if let Some(b) = n.geometric_bounds() {
-                    out.extend(
-                        [b.origin(), craft_geom::Point::new(b.x1, b.y0), craft_geom::Point::new(b.x1, b.y1), craft_geom::Point::new(b.x0, b.y1)]
-                            .map(|p| p - centre),
-                    );
+                if let Some(b) = n.visual_bounds_with(symbols) {
+                    corners(b, centre, out);
                 }
             }
         },
@@ -216,15 +228,23 @@ struct Made {
 /// scales with each copy besides its geometry.
 fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vectorcraft_doc::Scaling, c: &str) -> Result<Made> {
     let region = region_of(shape).ok_or_else(|| bad(c, "the shape to fill must be a closed path or compound path with some area"))?;
-    // Each piece around the centre of its box.
+    // Each copy holds every object of its piece, the art of opacity masks included.
+    let objects = pieces.iter().fold(0usize, |sum, n| sum.saturating_add(n.count_with_masks()));
+    if objects.saturating_mul(set.per_piece) > MAX_COPIED_OBJECTS {
+        return Err(bad(c, format!("the copies would hold more than {MAX_COPIED_OBJECTS} objects")));
+    }
+    // Each piece around the centre of its box (symbols measured as the document draws them).
     let mut shapes = Vec::with_capacity(pieces.len());
     let mut centres = Vec::with_capacity(pieces.len());
-    for n in pieces {
-        let centre = n.geometric_bounds().map(|b| b.center()).ok_or_else(|| bad(c, "a piece of art has no size"))?;
-        let mut pts = vec![];
-        outline_points(n, centre, &mut pts);
-        shapes.push(Piece::new(&pts));
-        centres.push(centre);
+    {
+        let symbols = d.symbol_boxes();
+        for n in pieces {
+            let centre = n.geometric_bounds_with(&symbols).map(|b| b.center()).ok_or_else(|| bad(c, "a piece of art has no size"))?;
+            let mut pts = vec![];
+            outline_points(n, centre, &symbols, &mut pts);
+            shapes.push(Piece::new(&pts));
+            centres.push(centre);
+        }
     }
     let asked = set.per_piece * pieces.len();
     let placements = pack(&region, &shapes, &PackOptions { copies: asked, ..set.opts.clone() });
@@ -242,6 +262,15 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
             copy.opacity = o as f32;
         }
         copies.push(Arc::new(copy));
+    }
+    // Kept apart by outline: a copy that snapping to the pixel grid moved out of the shape is left out.
+    if set.opts.outlines {
+        let symbols = d.symbol_boxes();
+        copies.retain(|c| {
+            let mut pts = vec![];
+            outline_points(c, craft_geom::Point::ZERO, &symbols, &mut pts);
+            region.holds(&pts.iter().map(|v| v.to_point()).collect::<Vec<_>>())
+        });
     }
     let copy_ids = copies.iter().map(|c| c.id).collect();
     let art = if set.clip {

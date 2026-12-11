@@ -172,3 +172,15 @@ fn new_seed_draws_another_arrangement() {
     assert!(seed.is_some_and(|s| s != 0), "{seed:?}");
     assert_ne!(first(&app), before, "the copies moved");
 }
+
+/// Review: a fill made without `copies` opens on the command's default, one of each piece, so an
+/// unchanged OK changes nothing.
+#[test]
+fn a_fill_opens_on_the_settings_it_left_to_the_command() {
+    let (mut app, _, _) = app();
+    app.run("addon.packFill.make", json!({})).unwrap();
+    host::open_item(&mut app, "Arrange Tools", "Fill Shape with Copies…");
+    let dlg = host::dialog_id(&app);
+    host::frame(&mut app);
+    assert_eq!(host::read(&app, dlg, |f| f.int("copies")), Some(1));
+}

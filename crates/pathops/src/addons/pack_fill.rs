@@ -22,6 +22,13 @@ pub struct Region {
 }
 
 impl Region {
+    /// Whether art with the outline points `pts` lies wholly inside the region, by their convex
+    /// hull, as the copies kept apart by outline are placed.
+    pub fn holds(&self, pts: &[Point]) -> bool {
+        let hull: Vec<Point> = convex_hull(&pts.iter().map(|p| p.to_vec2()).collect::<Vec<_>>()).into_iter().map(|v| v.to_point()).collect();
+        inside(self, &hull)
+    }
+
     /// The region `path` fills (each subpath taken as closed); `None` when it has no area.
     pub fn new(path: &BezPath, even_odd: bool) -> Option<Region> {
         let b = kurbo::Shape::bounding_box(path);
@@ -324,9 +331,31 @@ fn hulls_overlap(a: &[Point], b: &[Point]) -> bool {
     true
 }
 
-/// Whether the placed hull `h` lies wholly inside the region.
+/// Whether the placed hull `h` lies wholly inside the region: its corners inside, no edge crossing
+/// the region's outline, and no ring of the outline (a hole) within it. With no crossing, a ring is
+/// wholly in or out of the hull, so one of its points tells.
 fn inside(region: &Region, h: &[Point]) -> bool {
-    h.iter().all(|p| region.contains(*p)) && (0..h.len()).all(|i| !region.edge_crosses(h[i], h[(i + 1) % h.len()]))
+    h.iter().all(|p| region.contains(*p))
+        && (0..h.len()).all(|i| !region.edge_crosses(h[i], h[(i + 1) % h.len()]))
+        && !region.rings.iter().any(|r| r.first().is_some_and(|p| in_convex(h, *p)))
+}
+
+/// Whether `p` lies strictly inside the convex polygon `h` (either winding).
+fn in_convex(h: &[Point], p: Point) -> bool {
+    if h.len() < 3 {
+        return false;
+    }
+    let (mut pos, mut neg) = (false, false);
+    for i in 0..h.len() {
+        let (a, b) = (h[i], h[(i + 1) % h.len()]);
+        let cross = (b - a).cross(p - a);
+        pos |= cross > 0.0;
+        neg |= cross < 0.0;
+        if cross == 0.0 || (pos && neg) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The copies that fit, kept apart by outline: each where it was drawn if it fits there, else at
