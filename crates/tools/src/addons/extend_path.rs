@@ -975,12 +975,15 @@ mod tests {
     fn a_change_back_to_no_length_previews_at_once() {
         let (d, _) = doc_with_line();
         let (sel, p) = (Selection::default(), paint());
-        let cx = cx(&d, &sel, &p);
+        // Zoomed in, so a 2 pt drag is past the end's own tolerance.
+        let mut cx = cx(&d, &sel, &p);
+        cx.zoom = 4.0;
         let mut t = ExtendPathTool::default();
         t.set_option("intersections", &json!(false));
         t.set_option("percent", &json!(true));
         t.pointer(&cx, &ev(PointerKind::Down, 200.0, 100.0));
-        t.pointer(&cx, &ev(PointerKind::Drag, 202.0, 100.0));
+        let first = t.pointer(&cx, &ev(PointerKind::Drag, 202.0, 100.0));
+        assert!((length_of_preview(&first) - 2.0).abs() < 1e-9, "{first:?}");
         // Stepping by 5 % rounds 2 pt down to none.
         let shown = t.key(&cx, ToolKey::Letter('c'), Mods::default());
         assert!(length_of_preview(&shown).abs() < 1e-9, "{shown:?}");
