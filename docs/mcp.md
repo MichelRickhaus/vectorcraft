@@ -19343,16 +19343,17 @@ Commands:
   the compound path or group it is in), is selected in its place. The joining is part of the trim's undo step. Its
   work is bounded: the open ends near the cut places are gathered once per trim by position, and a trim joins at no
   more than 4,000 places, makes no more than 1,000 joins, compares no more than 100,000 pairs of ends (every pair
-  looked at, also two too far apart to join), looks at no more than 1,000,000 ends (a lookup stops before going past
-  it) and puts back no more than 1,000,000 ends into its index after joins (checked before each join). Two ends join
-  only when they lie within 0.001 pt of each other, not only of the cut. Only ends a cut made are new, told by their
-  place along the subpath the cut was made in (not by where other subpaths end, nor by where the subpath itself passes
-  again; with `join: false`, ends where a path is only divided at a crossing take part in no join, as no end would be
-  there with `join` on): a subpath the trim leaves whole keeps its ends as they were, and the clipping path of a clip
-  group or a clipped layer (the members of a compound clipping path included) takes no part. Direct-selected anchors
-  and segments on a path a join changes are deselected. Past a limit the trim still applies, every join made is whole
-  and the other new ends stay open where the trim left them; the result then has `joinLimit: true`. With `joinEnds`
-  the result also has `joined`, the number of joins, and `ids` lists the paths left after joining.
+  looked at, also two too far apart to join), looks at no more than 1,000,000 ends (gathering the ends near the cut
+  places and each lookup count, and each stops before going past it) and puts back no more than 1,000,000 ends into
+  its index after joins (checked before each join). Two ends join only when they lie within 0.001 pt of each other,
+  not only of the cut. Only ends a cut made are new, told by their place along the subpath the cut was made in (not by
+  where other subpaths end, nor by where the subpath itself passes again; with `join: false`, ends where a path is
+  only divided at a crossing take part in no join, as no end would be there with `join` on): a subpath the trim leaves
+  whole keeps its ends as they were, and the clipping path of a clip group or a clipped layer (the members of a
+  compound clipping path included) takes no part. Direct-selected anchors and segments on a path a join changes are
+  deselected. Past a limit the trim still applies, every join made is whole and the other new ends stay open where the
+  trim left them; the result then has `joinLimit: true`. With `joinEnds` the result also has `joined`, the number of
+  joins, and `ids` lists the paths left after joining.
   → `{ids, removed}`: the paths left of those trimmed, and the stretches removed.
 - `addon.pathtools.shape.create {center, kind?, width?, height?, rotation?, count?, a?, b?, radius?, sliceStart?,
   sliceEnd?}` draws a parametric shape with the current paint, selected. `kind`: `rectangle`, `ellipse`, `polygon`

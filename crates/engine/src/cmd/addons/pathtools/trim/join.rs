@@ -120,7 +120,9 @@ impl Ends {
     /// One walk of `d`: in isolation mode (`scope`) only paths inside the isolated object. The
     /// clipping path of a clip group or a clipped layer is left out whole, the members of a
     /// compound clipping path included, as the trim leaves them out.
-    fn new(d: &Document, scope: Option<NodeId>, near: HashSet<Cell>) -> Ends {
+    /// Its ends near the cut places count as looked at: `None` once they pass `budget`, before indexing
+    /// any further. Editability is asked only of paths with an end near a cut place.
+    fn new(d: &Document, scope: Option<NodeId>, near: HashSet<Cell>, budget: usize) -> Option<Ends> {
         let editable = d.editable();
         let mut masks = HashSet::new();
         d.walk(|n| {
@@ -134,20 +136,37 @@ impl Ends {
         });
         let mut ids = vec![];
         d.walk(|n| {
-            let NodeKind::Path { guide: false, clipping: false, .. } = &n.kind else { return };
-            if masks.contains(&n.id) {
+            let NodeKind::Path { path, guide: false, clipping: false, .. } = &n.kind else { return };
+            if masks.contains(&n.id) || scope.is_some_and(|s| n.id != s && !d.ancestry(n.id).is_some_and(|a| a.contains(&s))) {
                 return;
             }
-            if editable(n.id) && scope.is_none_or(|s| n.id == s || d.ancestry(n.id).is_some_and(|a| a.contains(&s))) {
-                ids.push(n.id);
+            // Paint order among the paths in scope, for those with an end near a cut place.
+            let near_ends = path
+                .subpaths
+                .iter()
+                .filter(|sp| !sp.closed && sp.anchors.len() >= 2)
+                .flat_map(|sp| [sp.anchors.first(), sp.anchors.last()])
+                .flatten()
+                .filter(|a| near.contains(&cell(a.p)))
+                .count();
+            if near_ends > 0 {
+                ids.push((ids.len(), n.id, near_ends));
             }
         });
         let mut ends = Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: 0, near };
-        for (i, id) in ids.into_iter().enumerate() {
+        for (i, id, count) in ids {
+            if !editable(id) {
+                continue;
+            }
+            // Counted before any is indexed, so one path with many ends stops it before it grows.
+            ends.scanned = ends.scanned.saturating_add(count);
+            if ends.scanned > budget {
+                return None;
+            }
             ends.order.insert(id, i);
             ends.add(d, id);
         }
-        ends
+        Some(ends)
     }
 
     /// Puts the ends of path `id` (one in scope) near a cut place into the grid; returns how many.
@@ -267,6 +286,19 @@ fn after_join(new: &mut HashSet<End>, keep: End, other: End) {
     }
 }
 
+/// Whether the end index around the places `at` can be built within `budget` ends looked at.
+#[cfg(test)]
+pub(super) fn index_fits(d: &Document, at: &[Point], budget: usize) -> bool {
+    let near: HashSet<Cell> = at
+        .iter()
+        .flat_map(|p| {
+            let (cx, cy) = cell(*p);
+            (cx - 1..=cx + 1).flat_map(move |x| (cy - 1..=cy + 1).map(move |y| (x, y)))
+        })
+        .collect();
+    Ends::new(d, None, near, budget).is_some()
+}
+
 /// What [`weld`] did.
 #[derive(Debug, Default)]
 pub(super) struct Welded {
@@ -309,7 +341,10 @@ pub(super) fn weld(
             (cx - 1..=cx + 1).flat_map(move |x| (cy - 1..=cy + 1).map(move |y| (x, y)))
         })
         .collect();
-    let mut ends = Ends::new(d, scope, near);
+    let Some(mut ends) = Ends::new(d, scope, near, limits.scanned) else {
+        out.limited = true;
+        return Ok(out);
+    };
     let mut new = new;
     let mut divided = divided;
     let mut pairs = 0usize;

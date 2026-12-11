@@ -1588,6 +1588,21 @@ fn only_ends_near_the_cut_places_are_indexed() {
     assert!(!w.limited && w.count == 1, "{w:?} {b:?}");
 }
 
+/// Pre-review: building the end index counts the ends it takes against the limit on ends looked
+/// at, and stops before going past it: a crowded cut place cannot make it grow unbounded.
+#[test]
+fn building_the_end_index_counts_against_the_limit() {
+    let mut s = session();
+    for k in 0..50 {
+        let a = std::f64::consts::TAU * k as f64 / 50.0;
+        line(&mut s, &[(100.0 + 50.0 * a.cos(), 100.0 + 50.0 * a.sin()), (100.0, 100.0)], false);
+    }
+    let d = &s.doc().unwrap().doc;
+    let at = [craft_geom::Point::new(100.0, 100.0)];
+    assert!(!super::join::index_fits(d, &at, 10), "50 ends at the place, room for 10");
+    assert!(super::join::index_fits(d, &at, 50), "room for all 50");
+}
+
 /// Review #11545: two ends both within reach of a cut place but not of each other don't join.
 #[test]
 fn ends_near_a_cut_place_join_only_when_near_each_other() {
