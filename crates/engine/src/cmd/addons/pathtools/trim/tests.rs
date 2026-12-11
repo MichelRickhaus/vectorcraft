@@ -1571,22 +1571,64 @@ fn a_cut_end_joins_an_old_end_not_one_the_trim_only_divided() {
     assert!(exists(&s, h));
 }
 
-/// Pre-review: only ends near a cut place are indexed, so a path's far ends count for nothing: a
-/// join whose paths have many ends far away is made within a small reindex budget.
+/// Pre-review: only ends near a cut place are indexed and count against the limit on ends looked at;
+/// a path's far ends do not.
 #[test]
 fn only_ends_near_the_cut_places_are_indexed() {
     let mut s = session();
     let far: String = (0..10).map(|k| format!(" M{} 250 L{} 250", 300 + 10 * k, 305 + 10 * k)).collect();
+    svg(&mut s, &format!("M0 100 L100 100{far}"));
+    line(&mut s, &[(100.0005, 100.0), (200.0, 200.0)], false);
+    let d = &s.doc().unwrap().doc;
+    let at = [craft_geom::Point::new(100.0, 100.0)];
+    assert!(super::join::index_fits(d, &at, 2), "the two ends at the place, not the 20 far ones");
+    assert!(!super::join::index_fits(d, &at, 1));
+}
+
+/// Pre-review: putting a joined path's ends back walks all its subpaths, so each join is charged
+/// two ends per subpath of both paths before it is made, far subpaths included.
+#[test]
+fn a_join_is_charged_for_every_subpath_it_walks() {
+    let mut s = session();
+    let far: String = (0..10).map(|k| format!(" M{} 250 L{} 250", 300 + 10 * k, 305 + 10 * k)).collect();
     let a = svg(&mut s, &format!("M0 100 L100 100{far}"));
-    let b = line(&mut s, &[(100.0005, 100.0), (200.0, 200.0)], false);
+    line(&mut s, &[(100.0005, 100.0), (200.0, 200.0)], false);
     let base: vectorcraft_doc::Document = (*s.doc().unwrap().doc).clone();
     let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
     let at = [craft_geom::Point::new(100.0, 100.0)];
     let new: std::collections::HashSet<super::join::End> = [(a, 0, false)].into_iter().collect();
-    // The near ends: a's and b's at the place, one each.
-    let small = super::join::Limits { reindexed: 2, ..super::join::Limits::TRIM };
-    let w = super::join::weld(&mut base.clone(), None, &at, new, Default::default(), rule, small).unwrap();
-    assert!(!w.limited && w.count == 1, "{w:?} {b:?}");
+    // 11 subpaths and 1: 24 ends walked.
+    let short = super::join::Limits { reindexed: 23, ..super::join::Limits::TRIM };
+    let w = super::join::weld(&mut base.clone(), None, &at, new.clone(), Default::default(), rule, short).unwrap();
+    assert!(w.limited && w.count == 0, "{w:?}");
+    let enough = super::join::Limits { reindexed: 24, ..super::join::Limits::TRIM };
+    let w = super::join::weld(&mut base.clone(), None, &at, new, Default::default(), rule, enough).unwrap();
+    assert!(!w.limited && w.count == 1, "{w:?}");
+}
+
+/// Pre-review: ends found near a cut place on locked paths count against the limit too, and the
+/// lookups share what is left of it.
+#[test]
+fn locked_ends_found_count_against_the_lookup_limit() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
+    line(&mut s, &[(100.0005, 100.0), (200.0, 200.0)], false);
+    for k in 0..8 {
+        let ang = std::f64::consts::TAU * k as f64 / 8.0;
+        let l = line(&mut s, &[(100.0 + 50.0 * ang.cos(), 30.0 + 50.0 * ang.sin()), (100.0, 100.0002)], false);
+        set_flags(&mut s, l, true, true);
+    }
+    let base: vectorcraft_doc::Document = (*s.doc().unwrap().doc).clone();
+    let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
+    let at = [craft_geom::Point::new(100.0, 100.0)];
+    let new: std::collections::HashSet<super::join::End> = [(a, 0, false)].into_iter().collect();
+    // 10 ends found (8 locked, 2 editable): no room left to read the 2 again.
+    let ten = super::join::Limits { scanned: 10, ..super::join::Limits::TRIM };
+    let w = super::join::weld(&mut base.clone(), None, &at, new.clone(), Default::default(), rule, ten).unwrap();
+    assert!(w.limited && w.count == 0, "{w:?}");
+    let twelve = super::join::Limits { scanned: 12, ..super::join::Limits::TRIM };
+    let w = super::join::weld(&mut base.clone(), None, &at, new, Default::default(), rule, twelve).unwrap();
+    assert!(!w.limited && w.count == 1, "{w:?}");
 }
 
 /// Pre-review: building the end index counts the ends it takes against the limit on ends looked

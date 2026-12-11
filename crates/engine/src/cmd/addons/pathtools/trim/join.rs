@@ -161,21 +161,17 @@ impl Ends {
             }
             if near_ends > 0 {
                 found += near_ends;
-                ids.push((ids.len(), n.id, near_ends));
+                ids.push((ids.len(), n.id));
             }
         });
         if found > budget {
             return None;
         }
-        let mut ends = Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: 0, near };
-        for (i, id, count) in ids {
+        // Every end found counts, a locked path's too: lookups share what is left of the limit.
+        let mut ends = Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: found, near };
+        for (i, id) in ids {
             if !editable(id) {
                 continue;
-            }
-            // Counted before any is indexed, so one path with many ends stops it before it grows.
-            ends.scanned = ends.scanned.saturating_add(count);
-            if ends.scanned > budget {
-                return None;
             }
             ends.order.insert(id, i);
             ends.add(d, id);
@@ -212,11 +208,6 @@ impl Ends {
                 }
             }
         }
-    }
-
-    /// How many ends of path `id` are in the grid.
-    fn count(&self, id: NodeId) -> usize {
-        self.by_path.get(&id).map_or(0, Vec::len)
     }
 
     /// The ends within [`JOIN_REACH`] of `p`, with where they are, in paint order. Each end is in
@@ -407,8 +398,10 @@ pub(super) fn weld(
                 }
                 // `keep` is the path whose look and place the joined path keeps; `other` joins it.
                 let (keep, other) = if !is_new(&b) { (b, a) } else { (a, b) };
-                // The ends this join puts back at most (those of both paths now), checked before it is made.
-                let back = ends.count(keep.0) + if other.0 == keep.0 { 0 } else { ends.count(other.0) };
+                // Putting the joined path's ends back walks each subpath of both paths: two ends each, counted
+                // before the join is made, far subpaths included.
+                let walked = |id: NodeId| d.node(id).and_then(|n| n.path_data()).map_or(0, |p| 2 * p.subpaths.len());
+                let back = walked(keep.0) + if other.0 == keep.0 { 0 } else { walked(other.0) };
                 if out.count == limits.joins || ends.reindexed.saturating_add(back) > limits.reindexed {
                     out.limited = true;
                     break 'passes;
@@ -434,10 +427,11 @@ pub(super) fn weld(
                 }
                 ends.remove(keep.0);
                 ends.remove(other.0);
-                ends.reindexed += ends.add(d, keep.0);
+                ends.reindexed += back;
+                ends.add(d, keep.0);
                 // A path joined by one of its several subpaths keeps the others.
                 if other.0 != keep.0 && d.node(other.0).is_some() {
-                    ends.reindexed += ends.add(d, other.0);
+                    ends.add(d, other.0);
                 }
                 for id in [keep.0, other.0] {
                     if !out.changed.contains(&id) {
