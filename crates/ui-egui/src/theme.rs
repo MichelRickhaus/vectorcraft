@@ -207,6 +207,10 @@ const SIZES: &[u8] = br#"{
 
 /// The framework's icon line (`stroke.icon`: a share of the icon's side), Regular when the app's sizes set none.
 const FRAMEWORK_ICON_LINE: f64 = 0.0729;
+/// Custom Icon Weight's range, in percent of Regular: every weight in it draws a line the framework
+/// accepts ([`ICON_LINE`]) at the app's Regular line, so the percentage is the line drawn.
+const MIN_ICON_WEIGHT: f64 = 35.0;
+const MAX_ICON_WEIGHT: f64 = 270.0;
 /// The icon lines the framework accepts.
 const ICON_LINE: std::ops::RangeInclusive<f64> = 0.02..=0.2;
 
@@ -215,7 +219,7 @@ pub fn icon_weight(prefs: &Prefs) -> f64 {
     match prefs.ui_icon_weight.as_str() {
         "light" => 75.0,
         "bold" => 130.0,
-        "custom" if prefs.ui_icon_weight_custom.is_finite() => prefs.ui_icon_weight_custom.clamp(30.0, 270.0),
+        "custom" if prefs.ui_icon_weight_custom.is_finite() => prefs.ui_icon_weight_custom.clamp(MIN_ICON_WEIGHT, MAX_ICON_WEIGHT),
         _ => 100.0,
     }
 }
@@ -468,6 +472,11 @@ mod tests {
         let own = line(Arc::new(AppSizes::parse_or_default(SIZES)));
         assert_eq!(regular, own, "Regular is the app's own line");
         assert!((light - 0.75 * own).abs() < 1e-4, "Light is 75 % of the app's line: {light} of {own}");
+        // Every custom weight draws its own share of the line, the ends of the range included.
+        for (w, want) in [(MIN_ICON_WEIGHT, MIN_ICON_WEIGHT), (MAX_ICON_WEIGHT, MAX_ICON_WEIGHT), (10.0, MIN_ICON_WEIGHT)] {
+            let got = at("custom", w);
+            assert!((got - (want / 100.0) as f32 * own).abs() < 1e-4, "custom {w}: {got}, not {want} % of {own}");
+        }
         assert!(thin < light && light < regular && regular < bold, "{thin} {light} {regular} {bold}");
     }
 

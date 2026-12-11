@@ -388,7 +388,7 @@ pub const PREF_SPECS: &[PrefSpec] = &[
         "Icon Weight",
         choice(&[("light", "Light"), ("regular", "Regular"), ("bold", "Bold"), ("custom", "Custom")])
     ),
-    p!("uiIconWeightCustom", "User Interface", "Icons", "Custom Weight", num(30.0, 270.0, "%")),
+    p!("uiIconWeightCustom", "User Interface", "Icons", "Custom Weight", num(35.0, 270.0, "%")),
     p!("scaleCursorWithUi", "User Interface", "UI Scaling", "Scale Cursor Proportional to UI", bool),
     // `auto` or a language code the shell registers (`zh-hant`); the shell shows it as a dropdown.
     p!("interfaceLanguage", "User Interface", "Language", "Language", text),
