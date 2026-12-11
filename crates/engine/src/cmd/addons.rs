@@ -8,6 +8,7 @@ mod contour;
 mod cutting;
 mod document;
 mod image;
+mod pack_fill;
 mod packaging;
 mod pathtools;
 mod pen;
@@ -35,6 +36,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(cutting::specs());
     v.extend(document::specs());
     v.extend(image::specs());
+    v.extend(pack_fill::specs());
     v.extend(packaging::specs());
     v.extend(pathtools::specs());
     v.extend(pen::specs());
