@@ -169,3 +169,19 @@ fn a_changed_group_ends_the_stepping() {
     assert!(d.node(first[0]).is_some());
     assert_eq!([a, b, c].iter().filter(|id| d.node(**id).is_some()).count(), 3);
 }
+
+/// Review: an Undo while stepping (which may free ids the stepping names) ends it, and says so.
+#[test]
+fn an_undo_ends_the_stepping() {
+    let (mut app, [a, ..]) = app();
+    let square = sample(&mut app);
+    let art = NodeId(app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap());
+    one_at_a_time(&mut app, square, art, "whole");
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    let next = selected(&app);
+    app.run("edit.undo", json!({})).unwrap();
+    app.run("select.set", json!({"ids": next.iter().map(|i| i.0).collect::<Vec<_>>()})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert_eq!(app.ui.status, "An Undo ended the stepping. Open Replace Matching Shapes again to go on.");
+    assert!(app.session.doc().unwrap().doc.node(a).is_some(), "the undone replacement stays undone");
+}

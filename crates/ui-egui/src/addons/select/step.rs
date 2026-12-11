@@ -32,6 +32,9 @@ struct Stepping {
     /// The replacement group's members when the stepping began, while it places one member a time:
     /// `pick_from` counts picks in that list, so a change to it ends the stepping.
     members: Vec<NodeId>,
+    /// The undo steps after the last replacement (or the start): fewer later means an Undo, which
+    /// may have freed ids the params name, so it ends the stepping.
+    undo_len: usize,
 }
 
 fn key() -> egui::Id {
@@ -65,7 +68,7 @@ fn kept(app: &VectorcraftApp) -> Option<Stepping> {
 fn list(app: &VectorcraftApp) -> Option<Stepping> {
     let st = app.session.active()?;
     if st.selection.objects.len() >= 2 {
-        return Some(Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: None, pick_from: 0, members: vec![] });
+        return Some(Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: None, pick_from: 0, members: vec![], undo_len: 0 });
     }
     kept(app)
 }
@@ -81,7 +84,8 @@ pub(crate) fn run(app: &mut VectorcraftApp, back: bool) -> Result<Value, String>
 pub(crate) fn start(app: &mut VectorcraftApp, replace: Value) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let members = members(app, &replace);
-    let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0, members };
+    let undo_len = st.history.undo.len();
+    let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0, members, undo_len };
     go(app, stepping, false)
 }
 
@@ -104,6 +108,13 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     let current = app.session.active().and_then(|st| st.selection.objects.first().copied()).ok_or("no document")?;
     let i = k.ids.iter().position(|id| *id == current).ok_or("no match selected")?;
     let mut p = k.replace.clone().unwrap_or_default();
+    // An Undo since may have freed ids the params name (the replacement could be other art now).
+    if app.session.active().is_some_and(|st| st.history.undo.len() < k.undo_len) {
+        if let Some(ctx) = app.ui_ctx.clone() {
+            ctx.data_mut(|d| d.remove::<Stepping>(key()));
+        }
+        return Err(tl!("An Undo ended the stepping. Open Replace Matching Shapes again to go on.").to_owned());
+    }
     // The picks so far count in the members as they were: another set of members ends the stepping.
     if members(app, &p) != k.members {
         if let Some(ctx) = app.ui_ctx.clone() {
@@ -123,6 +134,7 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
         return Ok(r);
     }
     k.pick_from = r["pickNext"].as_u64().unwrap_or(k.pick_from);
+    k.undo_len = app.session.active().map_or(0, |st| st.history.undo.len());
     k.ids.remove(i);
     // Matches deleted since are no longer counted (the one replaced among them, unless kept).
     let i = k.ids[..i].iter().filter(|id| exists(app, **id)).count();
