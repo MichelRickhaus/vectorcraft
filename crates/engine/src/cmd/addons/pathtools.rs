@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Extend Path",
             [],
             None,
-            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (at most 10000 more ends to change with it, by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it → {id, length (pt), changed and skipped (with also)}",
+            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (each end's change at most 1000000 pt either way) (at most 10000 more ends to change with it, by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it → {id, length (pt), changed and skipped (with also)}",
             has_doc,
             extend
         ),
@@ -463,6 +463,10 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
                 return Err(bad(C, "an `also` end's `factor` must be 0 to 2"));
             }
             let by = factor * if share && own > 0.0 { length * subpath_length(&osp) / own } else { length };
+            // Each end within the limit the dragged one has: a factor or a share can take it past.
+            if !by.is_finite() || by.abs() > MAX_EXTEND {
+                return Err(bad(C, "an `also` end would change by more than 1000000 pt"));
+            }
             match pt::extend_open_bent(&osp, ostart, by, mode, &bend) {
                 Some(n) => {
                     anchors = anchors.saturating_add(n.anchors.len());

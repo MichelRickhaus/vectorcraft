@@ -147,6 +147,19 @@ fn extend_changes_the_other_ends_given_with_it_in_one_step() {
         s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 5, "also": [{"id": c.0, "end": "end", "factor": 3}]}))
             .is_err()
     );
+    // Each other end's change stays within the limit, after its factor or share (review).
+    let before = (path(&s, a).length(), path(&s, c).length());
+    let far =
+        s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 900000, "also": [{"id": c.0, "end": "end", "factor": 2}]}));
+    assert!(far.is_err(), "{far:?}");
+    let short = line(&mut s, &[(0.0, 500.0), (1.0, 500.0)], false);
+    let long = line(&mut s, &[(0.0, 600.0), (1000.0, 600.0)], false);
+    let far = s.execute(
+        "addon.pathtools.extend",
+        &json!({"id": short.0, "end": "end", "length": 2000, "share": true, "also": [{"id": long.0, "end": "end"}]}),
+    );
+    assert!(far.is_err(), "by share, 2000 times its own 1000 pt: {far:?}");
+    assert_eq!((path(&s, a).length(), path(&s, c).length()), before, "nothing changed");
     // An arc with a radius for straight ends bends a straight line; reversed, the other way.
     let side = |s: &mut Session, reverse: bool| {
         let l = line(s, &[(0.0, 300.0), (100.0, 300.0)], false);
