@@ -292,8 +292,23 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
             .iter()
             .map(|h| h.split_first().map(|(p, rest)| rest.iter().fold(craft_geom::Rect::from_points(*p, *p), |r, q| r.union_pt(*q))))
             .collect();
+        // A grid as fine as the largest copy: each copy's box meets at most four cells, and a snapped
+        // copy is checked only against the copies in the cells its box meets.
+        let cell = boxes.iter().flatten().map(|b| b.width().max(b.height())).fold(0.0, f64::max).max(1e-9);
+        let span = |b: craft_geom::Rect| {
+            let k = |v: f64| (v / cell).floor() as i64;
+            (k(b.x0)..=k(b.x1)).flat_map(move |x| (k(b.y0)..=k(b.y1)).map(move |y| (x, y)))
+        };
+        let mut grid: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+        for (j, b) in boxes.iter().enumerate() {
+            for c in b.iter().flat_map(|b| span(*b)) {
+                grid.entry(c).or_default().push(j);
+            }
+        }
         let mut keep = vec![true; copies.len()];
         for i in (0..copies.len()).filter(|&i| snapped[i]) {
+            let near: std::collections::BTreeSet<usize> =
+                boxes[i].iter().flat_map(|b| span(*b)).flat_map(|c| grid.get(&c).into_iter().flatten().copied()).collect();
             let clashes = |j: usize| {
                 j != i
                     && keep[j]
@@ -301,7 +316,7 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
                     && boxes[i].zip(boxes[j]).is_some_and(|(a, b)| a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
                     && convex_overlap(&hulls[i], &hulls[j])
             };
-            keep[i] = region.holds(&hulls[i]) && !(0..copies.len()).any(clashes);
+            keep[i] = region.holds(&hulls[i]) && !near.into_iter().any(clashes);
         }
         let mut k = keep.iter();
         copies.retain(|_| k.next() == Some(&true));
