@@ -50,6 +50,15 @@ impl Region {
         (!rings.is_empty()).then_some(Region { rings, even_odd, bounds: b })
     }
 
+    /// The straight edges of the region's flattened outline: what one containment test looks at.
+    pub fn edge_count(&self) -> usize {
+        self.rings.iter().map(Vec::len).sum()
+    }
+
+    /// The most tries at drawing points inside the region, per copy, so a caller can bound the
+    /// work of a fill before asking for it.
+    pub const TRIES: usize = TRIES;
+
     /// The region's bounding box.
     pub fn bounds(&self) -> Rect {
         self.bounds
@@ -337,7 +346,23 @@ fn hulls_overlap(a: &[Point], b: &[Point]) -> bool {
 fn inside(region: &Region, h: &[Point]) -> bool {
     h.iter().all(|p| region.contains(*p))
         && (0..h.len()).all(|i| !region.edge_crosses(h[i], h[(i + 1) % h.len()]))
-        && !region.rings.iter().any(|r| r.first().is_some_and(|p| in_convex(h, *p)))
+        && !region.rings.iter().any(|r| r.first().is_some_and(|p| in_convex(h, *p)) && borders_a_hole(region, r))
+}
+
+/// Whether the ring `r` of the region's outline has unfilled area beside it: a point just to one
+/// side of its first edge outside the region (by its fill rule). A ring with filled area on both
+/// sides (a nested contour that adds to the fill) is no hole.
+fn borders_a_hole(region: &Region, r: &[Point]) -> bool {
+    let (a, b) = (r[0], r[1 % r.len()]);
+    let edge = b - a;
+    let len = edge.hypot();
+    if len <= 0.0 {
+        return true;
+    }
+    let size = region.bounds.width().hypot(region.bounds.height());
+    let nudge = Vec2::new(-edge.y, edge.x) * ((size * 1e-6).max(1e-9) / len);
+    let mid = a.midpoint(b);
+    !region.contains(mid + nudge) || !region.contains(mid - nudge)
 }
 
 /// Whether `p` lies strictly inside the convex polygon `h` (either winding).

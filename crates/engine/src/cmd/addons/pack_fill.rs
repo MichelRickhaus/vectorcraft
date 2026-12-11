@@ -18,7 +18,7 @@ use vectorcraft_doc::{Document, Node, NodeId, NodeKind, SymbolBoxes};
 use vectorcraft_pathops::addons::pack_fill::{PackOptions, Piece, Region, pack};
 
 use super::super::edit::selected_roots;
-use super::super::object::{as_clipping_path, choice, scaling, transform_node, transform_patterns};
+use super::super::object::{as_clipping_path, choice, keep_pixel_aligned, scaling, transform_patterns};
 use super::super::typecmd::refresh_bounds_of;
 use super::super::{CommandSpec, bad, cmd, has_selection, number_or, switch_or};
 use crate::{Result, Session};
@@ -39,6 +39,8 @@ macro_rules! settings {
 pub const MAX_COPIES: f64 = 9999.0;
 /// The most objects one fill's copies may hold together, as Step and Repeat allows.
 const MAX_COPIED_OBJECTS: usize = 250_000;
+/// The most edge tests drawing one fill's places may take (copies asked × tries × the shape's edges).
+const MAX_FILL_WORK: usize = 4_000_000_000;
 
 /// The add-on's commands.
 pub fn specs() -> Vec<CommandSpec> {
@@ -247,8 +249,13 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
         }
     }
     let asked = set.per_piece * pieces.len();
+    // Drawing the places tests each try against every edge of the shape: bounded before any work.
+    if asked.saturating_mul(Region::TRIES).saturating_mul(region.edge_count()) > MAX_FILL_WORK {
+        return Err(bad(c, "the shape is too detailed for that many copies: ask for fewer, or simplify the shape"));
+    }
     let placements = pack(&region, &shapes, &PackOptions { copies: asked, ..set.opts.clone() });
     let mut copies: Vec<Arc<Node>> = Vec::with_capacity(placements.len());
+    let mut snapped: Vec<bool> = Vec::with_capacity(placements.len());
     for pl in &placements {
         let (Some(n), Some(centre)) = (pieces.get(pl.piece), centres.get(pl.piece)) else { continue };
         let mut copy = d.reid(n);
@@ -257,16 +264,26 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
             * Affine::rotate(pl.angle.to_radians())
             * Affine::scale(pl.scale)
             * Affine::translate(-centre.to_vec2());
-        transform_node(&mut copy, xf, sc, true);
+        // Moved into place, then snapped to the pixel grid as every edit snaps aligned art; a copy
+        // the snap moved is checked again below.
+        copy.transform(xf, sc);
+        let placed_at = copy.geometric_bounds();
+        keep_pixel_aligned(&mut copy, sc);
+        snapped.push(copy.geometric_bounds() != placed_at);
         if let Some(o) = pl.opacity {
             copy.opacity = o as f32;
         }
         copies.push(Arc::new(copy));
     }
-    // Kept apart by outline: a copy that snapping to the pixel grid moved out of the shape is left out.
-    if set.opts.outlines {
+    // Kept apart by outline: a copy that snapping to the pixel grid moved out of the shape is left
+    // out (the others keep the outline packing accepted).
+    if set.opts.outlines && snapped.contains(&true) {
         let symbols = d.symbol_boxes();
+        let mut moved = snapped.iter();
         copies.retain(|c| {
+            if moved.next() != Some(&true) {
+                return true;
+            }
             let mut pts = vec![];
             outline_points(c, craft_geom::Point::ZERO, &symbols, &mut pts);
             region.holds(&pts.iter().map(|v| v.to_point()).collect::<Vec<_>>())

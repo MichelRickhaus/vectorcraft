@@ -249,3 +249,42 @@ fn pixel_aligned_copies_stay_where_they_fit() {
         assert!(b.x0 >= 0.4 - 1e-9 && b.y0 >= 0.4 - 1e-9 && b.x1 <= 1.6 + 1e-9 && b.y1 <= 1.6 + 1e-9, "{b:?} out of the shape ({r})");
     }
 }
+
+/// Review: turned copies of stroked art that packing fitted are kept: only copies the pixel grid
+/// moved are checked again (an axis-aligned painted box of a turned copy is larger than its outline).
+#[test]
+fn turned_stroked_copies_that_fit_are_kept() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    let anchors: Vec<Value> = [(130.0, 100.0), (100.0, 130.0), (70.0, 100.0), (100.0, 70.0)].iter().map(|(x, y)| json!({"x": x, "y": y})).collect();
+    let shape = id(&s.execute("path.create", &json!({"anchors": anchors, "closed": true})).unwrap());
+    let piece = id(&s.execute("shape.rectangle", &json!({"x": 300, "y": 20, "width": 10, "height": 10})).unwrap());
+    s.execute("select.set", &json!({"ids": [piece.0]})).unwrap();
+    s.execute("stroke.set", &json!({"weight": 2})).unwrap();
+    s.execute("select.set", &json!({"ids": [shape.0, piece.0]})).unwrap();
+    let r = s
+        .execute("addon.packFill.make", &json!({"copies": 6, "seed": 6, "evenness": 1, "varyRotation": 45, "rotationStep": 45, "method": "outlines"}))
+        .unwrap();
+    assert!(r["placed"].as_u64().unwrap() >= 3, "{r}");
+}
+
+/// Review: the work of drawing the places is bounded: a very detailed shape with many copies is
+/// refused before any work.
+#[test]
+fn a_fill_too_costly_to_place_is_refused() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    // A star of 20,000 points.
+    let anchors: Vec<Value> = (0..20000)
+        .map(|i| {
+            let a = i as f64 * std::f64::consts::TAU / 20000.0;
+            let r = if i % 2 == 0 { 150.0 } else { 140.0 };
+            json!({"x": 200.0 + r * a.cos(), "y": 200.0 + r * a.sin()})
+        })
+        .collect();
+    let shape = id(&s.execute("path.create", &json!({"anchors": anchors, "closed": true})).unwrap());
+    let dot = id(&s.execute("shape.ellipse", &json!({"x": 500, "y": 20, "width": 2, "height": 2})).unwrap());
+    s.execute("select.set", &json!({"ids": [shape.0, dot.0]})).unwrap();
+    let e = s.execute("addon.packFill.make", &json!({"copies": 9999})).unwrap_err().to_string();
+    assert!(e.contains("too detailed"), "{e}");
+}

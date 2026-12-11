@@ -117,3 +117,21 @@ fn a_hull_over_a_hole_is_not_inside() {
     assert!(!inside(&r, &square(73.324, 62.893)), "covers the hole");
     assert!(inside(&r, &square(150.0, 150.0)), "beside the hole");
 }
+
+/// Review: a nested contour that adds to the fill (same winding, non-zero rule) is no hole: a hull
+/// around it is inside.
+#[test]
+fn a_hull_around_a_filled_nested_contour_is_inside() {
+    let mut p = BezPath::new();
+    for (lo, hi) in [(0.0, 200.0), (90.0, 110.0)] {
+        p.move_to((lo, lo));
+        p.line_to((hi, lo));
+        p.line_to((hi, hi));
+        p.line_to((lo, hi));
+        p.close_path();
+    }
+    let r = Region::new(&p, false).unwrap();
+    let (cx, cy) = (98.192, 85.502);
+    let square = [(-80.0, -80.0), (80.0, -80.0), (80.0, 80.0), (-80.0, 80.0)].map(|(x, y)| Point::new(cx + x, cy + y));
+    assert!(inside(&r, &square));
+}
