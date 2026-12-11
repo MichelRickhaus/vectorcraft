@@ -190,6 +190,40 @@ fn extend_arc_follows_the_circle_the_end_curves_along() {
 }
 
 #[test]
+fn an_arc_takes_its_radius_and_side_from_the_bend() {
+    let sp = quarter();
+    let len = 60.0;
+    let dist = |b: &Bend| extend_open_bent(&sp, false, len, ExtendMode::Arc, b).unwrap().anchors.last().unwrap().p.distance(Point::ORIGIN);
+    // The quarter ends at (0, 100) turning about the origin: matching stays on its circle, half the
+    // radius curls inside it, a reversed bend leaves it outward.
+    let matched = dist(&Bend::default());
+    assert!(near(matched, 100.0, 3.0), "{matched}");
+    assert!(dist(&Bend { radius: Radius::Scale(0.5), ..Bend::default() }) < matched - 5.0);
+    assert!(dist(&Bend { reverse: true, ..Bend::default() }) > matched + 5.0);
+    // A straight end bends only with a radius for straight ends (or a fixed one).
+    let flat = line(&[(0.0, 0.0), (10.0, 0.0)], false);
+    let end_y = |b: &Bend| extend_open_bent(&flat, false, 20.0, ExtendMode::Arc, b).unwrap().anchors.last().unwrap().p.y;
+    assert!(end_y(&Bend::default()).abs() < 1e-9);
+    assert!(end_y(&Bend { straight: Some(30.0), ..Bend::default() }).abs() > 1.0);
+    assert!(end_y(&Bend { radius: Radius::Fixed(30.0), ..Bend::default() }).abs() > 1.0);
+}
+
+#[test]
+fn a_spiral_tightens_as_it_goes() {
+    let sp = quarter();
+    let out = extend_open_bent(&sp, false, 120.0, ExtendMode::Spiral, &Bend::default()).unwrap();
+    assert!(near(length(&out) - length(&sp), 120.0, 2.0), "{}", length(&out) - length(&sp));
+    // Each later anchor lies nearer the point the spiral winds round than an arc of the same
+    // start would: it ends inside the quarter's circle.
+    let end = out.anchors.last().unwrap().p;
+    assert!(end.distance(Point::ORIGIN) < 95.0, "{end:?}");
+    // It stops tightening before it closes up: a very long request is cut short.
+    let long = extend_open_bent(&sp, false, 1.0e5, ExtendMode::Spiral, &Bend::default()).unwrap();
+    assert!(length(&long) < 1.0e4);
+    assert!(long.anchors.iter().all(|a| a.p.x.is_finite() && a.p.y.is_finite()));
+}
+
+#[test]
 fn extend_bezier_stretches_the_last_curve_without_new_anchors() {
     let sp = quarter();
     let before = length(&sp);
@@ -779,4 +813,57 @@ fn an_open_end_a_hair_off_another_path_still_meets_it() {
     let wedge = PathData::single(line(&[(180.0, 0.0), (220.0, 0.0), (200.0, 49.99995)], true));
     let floor = PathData::single(line(&[(150.0, 50.0), (250.0, 50.0)], false));
     assert!(crossings_on(&floor, &[&wedge]).unwrap().is_empty() && crossings_on(&wedge, &[&floor]).unwrap().is_empty());
+}
+
+/// Review: a spiral can wind further than twice the distance to the pointer before it passes it;
+/// the length to a point on a long spiral is found all the same.
+#[test]
+fn the_length_to_a_point_far_along_a_spiral_is_found() {
+    let sp = line(&[(-100.0, 0.0), (0.0, 0.0)], false);
+    let bend = Bend { radius: Radius::Fixed(100.0), straight: None, reverse: false, winding: Bend::default().winding };
+    let ext = extend_open_bent(&sp, false, 220.0, ExtendMode::Spiral, &bend).unwrap();
+    let to = ext.anchors.last().unwrap().p;
+    let len = extend_length_to_bent(&sp, false, to, ExtendMode::Spiral, &bend).unwrap();
+    assert!(near(len, 220.0, 0.5), "{len}");
+}
+
+/// Review: the radius limit applies to the radius chosen, so a nearly straight end keeps its turn:
+/// a fixed radius bends the way the end curves, and a scaled one still bends.
+#[test]
+fn a_nearly_straight_end_keeps_its_turn() {
+    // From (0, 0) to (1000, 0), bulging by `h`: |h| 0.0001 gives a radius in the millions.
+    let curve = |h: f64| {
+        let mut s = line(&[(0.0, 0.0), (1000.0, 0.0)], false);
+        s.anchors[0].h_out = pt(333.0, h);
+        s.anchors[1].h_in = pt(667.0, h);
+        s
+    };
+    // Which side of the straight carry-on the end of an extension 100 pt long lies, and how far.
+    let side = |s: &SubPath, radius: Radius| {
+        let bend = Bend { radius, straight: None, reverse: false, winding: Bend::default().winding };
+        let e = extend_open_bent(s, false, 100.0, ExtendMode::Arc, &bend).unwrap();
+        e.anchors.last().unwrap().p.y
+    };
+    for h in [0.0001, -0.0001] {
+        let (small, big) = (curve(h), curve(h * 1e5));
+        let (a, b) = (side(&small, Radius::Fixed(30.0)), side(&big, Radius::Fixed(30.0)));
+        assert!(a.signum() == b.signum() && a.abs() > 1.0, "fixed: bulge {h}: {a} vs {b}");
+        // A bulge of 0.08 pt over 1000 pt: a radius of about 2,000,000 pt, past the limit, scaled
+        // to about 20,000 pt.
+        let shallow = curve(h.signum() * 0.08);
+        assert!(side(&shallow, Radius::Scale(0.01)).abs() > 0.1, "scaled: bulge {h} bends");
+    }
+}
+
+/// Review: the floor on shortening leaves no change and small changes as they are on a very short
+/// path, and still keeps shortening within what the command takes.
+#[test]
+fn the_shortening_floor_keeps_no_change_at_none() {
+    let sp = line(&[(0.0, 0.0), (0.0015, 0.0)], false);
+    let len = extend_length_to_bent(&sp, false, pt(0.0015, 0.0), ExtendMode::Straight, &Bend::default()).unwrap();
+    assert!(len.abs() < 1e-9, "{len}");
+    assert_eq!(shortening_floor(0.0, 0.0015), 0.0);
+    assert_eq!(shortening_floor(0.0004, 0.0015), 0.0004);
+    let floor = shortening_floor(-100.0, 100.0);
+    assert!(extend_open_bent(&line(&[(0.0, 0.0), (100.0, 0.0)], false), false, floor, ExtendMode::Straight, &Bend::default()).is_some(), "{floor}");
 }

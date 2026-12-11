@@ -18967,7 +18967,16 @@ Tools:
   go whatever the tolerance; Cmd/Ctrl deletes them without refitting; `[` and `]` resize the brush.
 - **Extend Path tool** (`extendPath`): a drag from an end of an open path runs `addon.pathtools.extend` with the length
   the pointer asks for: forward carries the path on, back along it shortens it. Option `mode`: `straight` (default),
-  `bezier` or `arc`; E cycles it. Shift steps the length by the keyboard increment.
+  `bezier`, `arc` or `spiral`; E cycles it, during a drag or not (with the tool active, E does not
+  choose the Free Transform tool). Shift steps the length by the keyboard increment. With `all` on, the other selected open paths change
+  too (up to 10,000; with more, none of them change and the status bar says so, also when A turns `all` on during
+  a drag; anchors shared with the dragged path still move with it under Keep Shared Points Together, when the dragged
+  subpath keeps its anchor count, and another selected end sharing a point with an end that changes follows it rather
+  than taking a change of its own; an end whose change would pass 1,000,000 pt takes no change of its own (it may still
+  follow a shared point); the status bar says so); with `vary` on (Q during a drag) each one's change is scaled at random by up to `variation` % (0 to 100, 20 by
+  default; O and P step it by 5, S draws new amounts), sent as each `also` end's `factor`. A drag away from any end
+  selects with a marquee, as the Selection tool's does (Shift adds or takes away; a click away from the art drops the
+  selection).
 - **Measure & Inspect tool** (`measureInspect`): a drag measures distance, angle and offsets, as the Measure tool does
   (`tool.options` reports the last one); hovering a path reads it, as `addon.pathtools.inspect` does. Nothing goes into
   the document. With Snap to Glyph, Smart Guides and Alignment Guides on, and Snap to Grid and Snap to Pixel off, both ends
@@ -19228,7 +19237,9 @@ Commands:
 - `addon.pathtools.movePointsTogether {enabled?}` sets Keep Shared Points Together (without `enabled`, turns it the other
   way). While it is on, anchors of any editable path coincident, within the Shared Edge Merge Tool's `tolerance`, with
   one that `addon.pathtools.slideAnchor`, `extend` or `setAnchor` moves go with it, in the same undo step; an Extend Path
-  that adds an anchor leaves the old end, and what shares it, where they are. Nothing else in the app changes. It is the
+  that adds an anchor leaves the old end, and what shares it, where they are. In an extend of several ends (`also`), a
+  subpath that gains or loses anchors in the same call moves none of its other anchors with the ends, even where one
+  shares a moving end's point. Nothing else in the app changes. It is the
   `together` option of tool `sharedEdge`, off by default. → `{enabled}`.
 - `addon.pathtools.trim {at, tolerance?, join?}`, `{rect, join?}` or `{points, join?}` removes stretches of paths. A stretch runs between two
   neighboring places where the path is crossed, by another path or by itself, or from such a place to an open end.
