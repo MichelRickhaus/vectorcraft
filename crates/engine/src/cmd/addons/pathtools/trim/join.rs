@@ -114,6 +114,8 @@ struct Ends {
     scanned: usize,
     /// The cells lookups read (those around the cut places): only ends in them are indexed.
     near: HashSet<Cell>,
+    /// Each indexed path's top-level object (itself when directly in a layer), taken before any join.
+    top: HashMap<NodeId, NodeId>,
 }
 
 impl Ends {
@@ -168,12 +170,14 @@ impl Ends {
             return None;
         }
         // Every end found counts, a locked path's too: lookups share what is left of the limit.
-        let mut ends = Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: found, near };
+        let mut ends =
+            Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: found, near, top: HashMap::new() };
         for (i, id) in ids {
             if !editable(id) {
                 continue;
             }
             ends.order.insert(id, i);
+            ends.top.insert(id, d.ancestry(id).and_then(|a| a.get(1).copied()).unwrap_or(id));
             ends.add(d, id);
         }
         Some(ends)
@@ -352,6 +356,10 @@ pub(super) fn weld(
     };
     let mut new = new;
     let mut divided = divided;
+    // Only a locked artboard makes a path's editability depend on where it is, and only a join moves
+    // art: the live check below is for objects a join of this trim changed, when there is one.
+    let locks = !d.locked_artboards().is_empty();
+    let mut touched: HashSet<NodeId> = HashSet::new();
     let mut pairs = 0usize;
     // First every new end that can join an end that was there before, at every place; then new ends
     // to each other. So a pair of new ends never takes an end that an old one could have joined.
@@ -391,8 +399,10 @@ pub(super) fn weld(
                     }
                 }
                 let Some((a, b)) = pair else { break };
-                // A join can move a path onto a locked artboard: both paths must still be editable now.
-                if let Some(locked) = [a.0, b.0].into_iter().find(|id| !d.is_editable(*id)) {
+                // A join can move a path onto a locked artboard: a path in an object a join changed must still
+                // be editable now.
+                let moved = |id: &NodeId| locks && ends.top.get(id).is_some_and(|t| touched.contains(t));
+                if let Some(locked) = [a.0, b.0].into_iter().find(|id| moved(id) && !d.is_editable(*id)) {
                     ends.remove(locked);
                     continue;
                 }
@@ -427,6 +437,9 @@ pub(super) fn weld(
                 }
                 ends.remove(keep.0);
                 ends.remove(other.0);
+                for id in [keep.0, other.0] {
+                    touched.extend(ends.top.get(&id).copied());
+                }
                 ends.reindexed += back;
                 ends.add(d, keep.0);
                 // A path joined by one of its several subpaths keeps the others.
