@@ -1666,6 +1666,32 @@ fn a_key_anchor_on_a_path_a_join_changes_goes() {
     assert_eq!(s.doc().unwrap().selection.key_anchor, None);
 }
 
+/// Pre-review: the live editability check is kept per layer object, the object a locked artboard
+/// is measured against: in a sublayer, an editable object's answer is not taken for another that a
+/// join moved onto the locked artboard.
+#[test]
+fn a_sublayers_objects_are_checked_each_on_its_own() {
+    let mut s = session();
+    s.execute("layer.newSublayer", &json!({})).unwrap();
+    // Lowest in paint order, so its new end is tried first at (1100, 1300).
+    let c = line(&mut s, &[(1000.0, 1300.0), (1100.0, 1300.0)], false);
+    let a = line(&mut s, &[(1100.0, 1100.0), (1100.0, 1300.0)], false);
+    let b = line(&mut s, &[(1300.0, 1100.0), (1100.0, 1100.0)], false);
+    s.execute("artboard.new", &json!({"x": 1150, "y": 1150, "width": 100, "height": 100})).unwrap();
+    s.execute("artboard.setProps", &json!({"index": 1, "locked": true})).unwrap();
+    let mut d: vectorcraft_doc::Document = (*s.doc().unwrap().doc).clone();
+    assert!([a, b, c].iter().all(|id| d.is_editable(*id)), "each is off the locked artboard");
+    let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
+    let at = [craft_geom::Point::new(1100.0, 1100.0), craft_geom::Point::new(1100.0, 1300.0)];
+    // a's ends and c's end are new: a joins b's old end first (b moves onto the locked artboard);
+    // then c's new end, tried first, meets the end a carried onto b.
+    let new: std::collections::HashSet<super::join::End> = [(a, 0, true), (a, 0, false), (c, 0, false)].into_iter().collect();
+    let w = super::join::weld(&mut d, None, &at, new, Default::default(), rule, super::join::Limits::TRIM).unwrap();
+    assert_eq!(w.count, 1, "{w:?}");
+    let count = |id| d.node(id).and_then(|n| n.path_data()).map(|p| p.subpaths[0].anchors.len());
+    assert_eq!(count(c), Some(2), "c is left as it was: {w:?}");
+}
+
 /// Review #11545: two ends both within reach of a cut place but not of each other don't join.
 #[test]
 fn ends_near_a_cut_place_join_only_when_near_each_other() {

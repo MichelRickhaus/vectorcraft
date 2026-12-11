@@ -114,7 +114,8 @@ struct Ends {
     scanned: usize,
     /// The cells lookups read (those around the cut places): only ends in them are indexed.
     near: HashSet<Cell>,
-    /// Each indexed path's top-level object (itself when directly in a layer), taken before any join.
+    /// Each indexed path's layer object (the object below its innermost layer, which a locked artboard
+    /// is measured against), taken before any join.
     top: HashMap<NodeId, NodeId>,
 }
 
@@ -177,7 +178,7 @@ impl Ends {
                 continue;
             }
             ends.order.insert(id, i);
-            ends.top.insert(id, d.ancestry(id).and_then(|a| a.get(1).copied()).unwrap_or(id));
+            ends.top.insert(id, d.layer_object(id).map_or(id, |n| n.id));
             ends.add(d, id);
         }
         Some(ends)
