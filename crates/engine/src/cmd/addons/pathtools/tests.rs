@@ -126,6 +126,59 @@ fn the_brush_tool_is_one_undo_step_per_stroke() {
 }
 
 #[test]
+fn extend_changes_the_other_ends_given_with_it_in_one_step() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
+    let b = line(&mut s, &[(0.0, 200.0), (50.0, 200.0)], false);
+    let n = steps(&s);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": [{"id": b.0, "end": "end"}]})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(0)), "{r}");
+    assert!((path(&s, b).length() - 70.0).abs() < 1e-6, "the same length");
+    assert_eq!(steps(&s), n + 1, "one undo step");
+    // By share: the shorter path grows by the same share of its own length.
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 12, "share": true, "also": [{"id": b.0, "end": "start"}]}))
+        .unwrap();
+    assert!((path(&s, b).length() - 70.0 * 1.1).abs() < 1e-3, "{}", path(&s, b).length());
+    // A factor scales one end's change: the tool's random variation.
+    let c = line(&mut s, &[(0.0, 400.0), (100.0, 400.0)], false);
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": [{"id": c.0, "end": "end", "factor": 1.5}]})).unwrap();
+    assert!((path(&s, c).length() - 130.0).abs() < 1e-6, "{}", path(&s, c).length());
+    assert!(
+        s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 5, "also": [{"id": c.0, "end": "end", "factor": 3}]}))
+            .is_err()
+    );
+    // Each other end's change stays within the limit, after its factor or share (review): one past
+    // it stays as it is and the reply warns, so the tool's status bar says why.
+    let before_c = path(&s, c).length();
+    let far = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 900000, "also": [{"id": c.0, "end": "end", "factor": 2}]}))
+        .unwrap();
+    assert_eq!((far["changed"].clone(), far["skipped"].clone()), (json!(1), json!(1)), "{far}");
+    assert!(far["warning"].as_str().is_some_and(|w| w.contains("1000000 pt")), "{far}");
+    assert_eq!(path(&s, c).length(), before_c, "left as it was");
+    s.execute("edit.undo", &json!({})).unwrap();
+    let short = line(&mut s, &[(0.0, 500.0), (1.0, 500.0)], false);
+    let long = line(&mut s, &[(0.0, 600.0), (1000.0, 600.0)], false);
+    let far = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": short.0, "end": "end", "length": 2000, "share": true, "also": [{"id": long.0, "end": "end"}]}),
+        )
+        .unwrap();
+    assert_eq!(far["skipped"], json!(1), "by share, 2000 times its own 1000 pt: {far}");
+    assert_eq!(path(&s, long).length(), 1000.0);
+    // An arc with a radius for straight ends bends a straight line; reversed, the other way.
+    let side = |s: &mut Session, reverse: bool| {
+        let l = line(s, &[(0.0, 300.0), (100.0, 300.0)], false);
+        let p = json!({"id": l.0, "end": "end", "length": 40, "mode": "arc", "straightRadius": 50, "reverse": reverse});
+        s.execute("addon.pathtools.extend", &p).unwrap();
+        path(s, l).subpaths[0].anchors.last().unwrap().p.y - 300.0
+    };
+    let (one, other) = (side(&mut s, false), side(&mut s, true));
+    assert!(one.abs() > 1.0 && one.signum() != other.signum(), "{one} {other}");
+}
+
+#[test]
 fn extend_lengthens_and_shortens_an_end() {
     let mut s = session();
     let l = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
@@ -147,7 +200,10 @@ fn extend_lengthens_and_shortens_an_end() {
             json!({"id": l.0, "end": "end"}),
             json!({"id": l.0, "end": "middle", "length": 5}),
             json!({"id": l.0, "end": "end", "length": 5, "to": [1, 1]}),
-            json!({"id": l.0, "end": "end", "length": 5, "mode": "spiral"}),
+            json!({"id": l.0, "end": "end", "length": 5, "mode": "helix"}),
+            json!({"id": l.0, "end": "end", "length": 5, "radius": {"scale": 0}}),
+            json!({"id": l.0, "end": "end", "length": 5, "winding": 2}),
+            json!({"id": l.0, "end": "end", "length": 5, "also": [{"id": sq.0, "end": "end"}]}),
             json!({"id": l.0, "end": "end", "length": -1000}),
             json!({"id": l.0, "end": "end", "length": 1e9}),
             json!({"id": l.0, "end": "end", "to": [1]}),
@@ -1535,4 +1591,73 @@ fn expand_dashes_refuses_without_dashes_and_past_the_limit() {
     refuses(&mut s, "addon.pathtools.expandDashes", &[json!({})]);
     s.execute("stroke.set", &json!({"dash": [50, 50]})).unwrap();
     assert_eq!(s.execute("addon.pathtools.expandDashes", &json!({})).unwrap()["dashes"], json!(1000));
+}
+
+/// Review: `changed` counts the subpaths an extend changed, not every end it was given.
+#[test]
+fn extend_counts_only_the_ends_it_changed() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let r = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "subpath": 0, "end": "end", "length": 0, "also": [{"id": b.0, "end": "end"}]}))
+        .unwrap();
+    assert_eq!(r["changed"], json!(0), "{r}");
+    let r = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": a.0, "subpath": 0, "end": "end", "length": 10, "also": [{"id": b.0, "end": "end", "factor": 0}]}),
+        )
+        .unwrap();
+    assert_eq!(r["changed"], json!(1), "a zero factor changes nothing: {r}");
+}
+
+/// Review: with Keep Shared Points Together, a subpath that loses anchors in the same batch moves
+/// none of its old anchors (their indices name others afterwards).
+#[test]
+fn shared_points_leave_a_path_that_lost_anchors_alone() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0), (110.0, 0.0)], false);
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "subpath": 0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end"}]})).unwrap();
+    let pb = path(&s, b);
+    let last = pb.subpaths[0].anchors.last().unwrap().p;
+    assert!((last.x - 90.0).abs() < 1e-6 && last.y.abs() < 1e-6, "{last:?}");
+}
+
+/// Review: with Keep Shared Points Together, two ends sharing a point that the batch would move
+/// apart stay together: the other end is left out of the batch and follows the dragged one.
+#[test]
+fn shared_ends_the_batch_would_part_stay_together() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let r = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end", "factor": 0.5}]}))
+        .unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("sharing a point")), "{r}");
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!(end(a).distance(end(b)) < 1e-6, "{:?} {:?}", end(a), end(b));
+    assert!((end(a).x - 80.0).abs() < 1e-6);
+}
+
+/// Review: the anchors one extend's paths hold together are bounded, so a long list of long
+/// spirals stops early.
+#[test]
+fn extend_bounds_the_anchors_of_a_batch() {
+    let mut s = session();
+    let first = line(&mut s, &[(0.0, 0.0), (1.0, 0.0)], false);
+    let also: Vec<Value> =
+        (0..250).map(|i| json!({"id": line(&mut s, &[(0.0, 2.0 + i as f64), (1.0, 2.0 + i as f64)], false).0, "end": "end"})).collect();
+    let e = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": first.0, "subpath": 0, "end": "end", "length": 1000, "mode": "spiral", "radius": {"fixed": 1}, "winding": 0.001, "also": also}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("1000000 anchors"), "{e}");
 }
