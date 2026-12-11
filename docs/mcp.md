@@ -18971,7 +18971,8 @@ Tools:
   choose the Free Transform tool). Shift steps the length by the keyboard increment. With `all` on, the other selected open paths change
   too (up to 10,000; with more, none of them change and the status bar says so, also when A turns `all` on during
   a drag; anchors shared with the dragged path still move with it under Keep Shared Points Together, when the dragged
-  subpath keeps its anchor count); with `vary` on (Q during a drag) each one's change is scaled at random by up to `variation` % (0 to 100, 20 by
+  subpath keeps its anchor count, and another selected end sharing a point with an end that changes follows it rather
+  than taking a change of its own; an end whose change would pass 1,000,000 pt stays as it is; the status bar says so); with `vary` on (Q during a drag) each one's change is scaled at random by up to `variation` % (0 to 100, 20 by
   default; O and P step it by 5, S draws new amounts), sent as each `also` end's `factor`. A drag away from any end
   selects with a marquee, as the Selection tool's does (Shift adds or takes away; a click away from the art drops the
   selection).

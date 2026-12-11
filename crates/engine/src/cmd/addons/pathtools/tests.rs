@@ -147,19 +147,26 @@ fn extend_changes_the_other_ends_given_with_it_in_one_step() {
         s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 5, "also": [{"id": c.0, "end": "end", "factor": 3}]}))
             .is_err()
     );
-    // Each other end's change stays within the limit, after its factor or share (review).
-    let before = (path(&s, a).length(), path(&s, c).length());
-    let far =
-        s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 900000, "also": [{"id": c.0, "end": "end", "factor": 2}]}));
-    assert!(far.is_err(), "{far:?}");
+    // Each other end's change stays within the limit, after its factor or share (review): one past
+    // it stays as it is and the reply warns, so the tool's status bar says why.
+    let before_c = path(&s, c).length();
+    let far = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 900000, "also": [{"id": c.0, "end": "end", "factor": 2}]}))
+        .unwrap();
+    assert_eq!((far["changed"].clone(), far["skipped"].clone()), (json!(1), json!(1)), "{far}");
+    assert!(far["warning"].as_str().is_some_and(|w| w.contains("1000000 pt")), "{far}");
+    assert_eq!(path(&s, c).length(), before_c, "left as it was");
+    s.execute("edit.undo", &json!({})).unwrap();
     let short = line(&mut s, &[(0.0, 500.0), (1.0, 500.0)], false);
     let long = line(&mut s, &[(0.0, 600.0), (1000.0, 600.0)], false);
-    let far = s.execute(
-        "addon.pathtools.extend",
-        &json!({"id": short.0, "end": "end", "length": 2000, "share": true, "also": [{"id": long.0, "end": "end"}]}),
-    );
-    assert!(far.is_err(), "by share, 2000 times its own 1000 pt: {far:?}");
-    assert_eq!((path(&s, a).length(), path(&s, c).length()), before, "nothing changed");
+    let far = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": short.0, "end": "end", "length": 2000, "share": true, "also": [{"id": long.0, "end": "end"}]}),
+        )
+        .unwrap();
+    assert_eq!(far["skipped"], json!(1), "by share, 2000 times its own 1000 pt: {far}");
+    assert_eq!(path(&s, long).length(), 1000.0);
     // An arc with a radius for straight ends bends a straight line; reversed, the other way.
     let side = |s: &mut Session, reverse: bool| {
         let l = line(s, &[(0.0, 300.0), (100.0, 300.0)], false);
@@ -1617,6 +1624,24 @@ fn shared_points_leave_a_path_that_lost_anchors_alone() {
     let pb = path(&s, b);
     let last = pb.subpaths[0].anchors.last().unwrap().p;
     assert!((last.x - 90.0).abs() < 1e-6 && last.y.abs() < 1e-6, "{last:?}");
+}
+
+/// Review: with Keep Shared Points Together, two ends sharing a point that the batch would move
+/// apart stay together: the other end is left out of the batch and follows the dragged one.
+#[test]
+fn shared_ends_the_batch_would_part_stay_together() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let r = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end", "factor": 0.5}]}))
+        .unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("sharing a point")), "{r}");
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!(end(a).distance(end(b)) < 1e-6, "{:?} {:?}", end(a), end(b));
+    assert!((end(a).x - 80.0).abs() < 1e-6);
 }
 
 /// Review: the anchors one extend's paths hold together are bounded, so a long list of long

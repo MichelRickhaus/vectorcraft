@@ -98,6 +98,12 @@ fn move_points_together(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "enabled": enabled }))
 }
 
+/// The coincidence tolerance when Keep Shared Points Together is on; `None` when it is off.
+pub(super) fn together_tolerance(s: &Session) -> Option<f64> {
+    let options = s.tool_options_of(ID);
+    (options["together"].as_bool() == Some(true)).then(|| options["tolerance"].as_f64().unwrap_or(pt::COINCIDENCE))
+}
+
 /// Anchors to move along with others: each with how far.
 pub(super) type SharedPoints = Vec<(NodeId, AnchorRef, Vec2)>;
 

@@ -70,7 +70,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Extend Path",
             [],
             None,
-            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (each end's change at most 1000000 pt either way) (at most 10000 more ends to change with it, by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it → {id, length (pt), changed and skipped (with also)}",
+            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (one whose change would pass 1000000 pt either way, or with Keep Shared Points Together on one sharing a point with an end already changing but landing elsewhere, is left as it is, counted in skipped, and `warning` says so) (at most 10000 more ends to change with it, by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it → {id, length (pt), changed and skipped (with also)}",
             has_doc,
             extend
         ),
@@ -448,6 +448,8 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     let mut changed = usize::from(new != sp);
     let mut changes = vec![(id, si, new)];
     let mut skipped = 0usize;
+    let mut too_far = 0usize;
+    let mut parted = 0usize;
     if let Some(also) = p.get("also").filter(|v| !v.is_null()) {
         let list = also.as_array().ok_or_else(|| bad(C, "`also` must be a list of {id, subpath?, end}"))?;
         if list.len() > MAX_ALSO {
@@ -464,8 +466,11 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
             }
             let by = factor * if share && own > 0.0 { length * subpath_length(&osp) / own } else { length };
             // Each end within the limit the dragged one has: a factor or a share can take it past.
+            // One past it is left as it is, and the reply says so.
             if !by.is_finite() || by.abs() > MAX_EXTEND {
-                return Err(bad(C, "an `also` end would change by more than 1000000 pt"));
+                skipped += 1;
+                too_far += 1;
+                continue;
             }
             match pt::extend_open_bent(&osp, ostart, by, mode, &bend) {
                 Some(n) => {
@@ -480,11 +485,63 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
     }
+    // With Keep Shared Points Together on, an end that shares a point with one already changing
+    // but would land elsewhere is left as it is: it then follows the other, and they stay together.
+    if changes.len() > 1
+        && let Some(tol) = shared_edge::together_tolerance(s)
+    {
+        let d = &s.doc()?.doc;
+        // The moves kept so far, by cells as large as the tolerance: a point's neighbours lie in
+        // the cells around its own.
+        let size = tol.max(1e-9);
+        let cell = |p: Point| ((p.x / size).floor() as i64, (p.y / size).floor() as i64);
+        let mut taken: std::collections::HashMap<(i64, i64), Vec<(Point, Point)>> = std::collections::HashMap::new();
+        let mut kept = Vec::with_capacity(changes.len());
+        for (i, (cid, csi, n)) in changes.into_iter().enumerate() {
+            let old = d.node(cid).and_then(|x| x.path_data()).and_then(|pd| pd.subpaths.get(csi));
+            let moves: Vec<(Point, Point)> = match old {
+                Some(o) if o.anchors.len() == n.anchors.len() => {
+                    o.anchors.iter().zip(&n.anchors).filter(|(x, y)| x.p != y.p).map(|(x, y)| (x.p, y.p)).collect()
+                }
+                _ => vec![],
+            };
+            let parts = i > 0
+                && moves.iter().any(|(from, to)| {
+                    let (cx, cy) = cell(*from);
+                    (cx - 1..=cx + 1)
+                        .flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y)))
+                        .any(|c| taken.get(&c).is_some_and(|v| v.iter().any(|(f, t)| f.distance(*from) <= tol && t.distance(*to) > tol)))
+                });
+            if parts {
+                if old.is_some_and(|o| *o != n) {
+                    changed -= 1;
+                }
+                skipped += 1;
+                parted += 1;
+                continue;
+            }
+            for m in moves {
+                taken.entry(cell(m.0)).or_default().push(m);
+            }
+            kept.push((cid, csi, n));
+        }
+        changes = kept;
+    }
     set_subpaths(s, "Extend Path", changes.clone())?;
     let mut r = json!({ "id": id.0, "length": length });
     if p.get("also").is_some_and(|v| !v.is_null()) {
         r["changed"] = json!(changed);
         r["skipped"] = json!(skipped);
+    }
+    let mut notes = vec![];
+    if too_far > 0 {
+        notes.push(format!("{too_far} other end(s) would change by more than 1000000 pt and stay as they are"));
+    }
+    if parted > 0 {
+        notes.push(format!("{parted} other end(s) sharing a point with an end that changes follow it instead"));
+    }
+    if !notes.is_empty() {
+        r["warning"] = json!(format!("Extend Path: {}.", notes.join("; ")));
     }
     Ok(r)
 }
