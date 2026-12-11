@@ -1465,18 +1465,84 @@ fn a_new_end_joins_an_old_end_before_another_new_one() {
 fn a_join_that_would_pass_the_reindex_limit_is_not_made() {
     let mut s = session();
     let a = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
-    line(&mut s, &[(100.0, 100.0), (200.0, 200.0)], false);
+    // Within reach but not on it: a join would snap a's end onto b's.
+    let b = line(&mut s, &[(100.0005, 100.0), (200.0, 200.0)], false);
     let base: vectorcraft_doc::Document = (*s.doc().unwrap().doc).clone();
     let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
     let at = [craft_geom::Point::new(100.0, 100.0)];
     let new: std::collections::HashSet<super::join::End> = [(a, 0, false)].into_iter().collect();
     let tight = super::join::Limits { reindexed: 1, ..super::join::Limits::TRIM };
-    let w = super::join::weld(&mut base.clone(), None, &at, new.clone(), rule, tight).unwrap();
+    let mut limited = base.clone();
+    let w = super::join::weld(&mut limited, None, &at, new.clone(), rule, tight).unwrap();
     assert!(w.limited && w.count == 0, "{w:?}");
+    // Nothing moved: no end was snapped before the limit was checked.
+    for id in [a, b] {
+        assert_eq!(limited.node(id).and_then(|n| n.path_data()), base.node(id).and_then(|n| n.path_data()), "{id:?}");
+    }
     // Room for the ends of both paths: the join is made.
     let exact = super::join::Limits { reindexed: 4, ..super::join::Limits::TRIM };
     let w = super::join::weld(&mut base.clone(), None, &at, new, rule, exact).unwrap();
     assert!(!w.limited && w.count == 1, "{w:?}");
+}
+
+/// Pre-review: with `join: false`, ends where a path is only divided at a crossing are not cut ends,
+/// so another path's cut at the same place does not weld them back together.
+#[test]
+fn ends_join_false_only_divided_are_not_welded() {
+    let mut s = session();
+    let h = line(&mut s, &[(0.0, 100.0), (300.0, 100.0)], false);
+    // Both uprights cross h and look different from it, so no end of theirs may join h's.
+    let low = line(&mut s, &[(100.0, 90.0), (100.0, 150.0)], false);
+    let up = line(&mut s, &[(200.0, 0.0), (200.0, 200.0)], false);
+    s.edit("look", |d, _| {
+        d.node_mut(low).unwrap().opacity = 0.5;
+        d.node_mut(up).unwrap().opacity = 0.5;
+        Ok(())
+    })
+    .unwrap();
+    // One line through h left of x = 100 and the upright above h.
+    let pick = json!({"points": [[50, 90], [50, 110], [50, 60], [210, 60]], "join": false, "joinEnds": {"sameStyle": true}});
+    let r = s.execute(TRIM, &pick).unwrap();
+    assert_eq!(r["removed"], json!(2), "{r}");
+    assert_eq!(r["joined"], json!(0), "the pieces of h at x = 200 stay apart: {r}");
+    // h is left as two pieces, x = 100 to 200 and 200 to 300, still apart.
+    let pieces: usize = ids(&r).into_iter().filter(|id| exists(&s, *id)).map(|id| path(&s, id).subpaths.len()).sum();
+    assert!(exists(&s, h) && pieces >= 2, "{r}");
+}
+
+/// Pre-review: a path that gives one of several subpaths to a join is still there, and listed.
+#[test]
+fn a_path_giving_one_of_its_subpaths_to_a_join_stays_in_ids() {
+    let mut s = session();
+    line(&mut s, &[(0.0, 100.0), (300.0, 100.0)], false);
+    let left = svg(&mut s, "M100 0 L100 100 M350 250 L380 250");
+    let right = line(&mut s, &[(200.0, 0.0), (200.0, 100.0)], false);
+    let r = s.execute(TRIM, &json!({"points": [[50, 80], [50, 120], [250, 120], [250, 80]], "joinEnds": true})).unwrap();
+    assert_eq!(r["joined"], json!(2), "{r}");
+    assert!(exists(&s, left) && exists(&s, right), "{r}");
+    let listed = ids(&r);
+    assert!(listed.contains(&left) && listed.contains(&right), "{r}");
+}
+
+/// Pre-review: a join that moves a path onto a locked artboard leaves it there: no later join
+/// changes it.
+#[test]
+fn a_path_a_join_moves_onto_a_locked_artboard_takes_no_further_join() {
+    let mut s = session();
+    let a = line(&mut s, &[(1100.0, 1100.0), (1100.0, 1300.0)], false);
+    let b = line(&mut s, &[(1300.0, 1100.0), (1100.0, 1100.0)], false);
+    let c = line(&mut s, &[(1000.0, 1300.0), (1100.0, 1300.0)], false);
+    s.execute("artboard.new", &json!({"x": 1150, "y": 1150, "width": 100, "height": 100})).unwrap();
+    s.execute("artboard.setProps", &json!({"index": 1, "locked": true})).unwrap();
+    let mut d: vectorcraft_doc::Document = (*s.doc().unwrap().doc).clone();
+    assert!([a, b, c].iter().all(|id| d.is_editable(*id)), "each is off the locked artboard");
+    let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
+    let at = [craft_geom::Point::new(1100.0, 1100.0), craft_geom::Point::new(1100.0, 1300.0)];
+    let new: std::collections::HashSet<super::join::End> = [(a, 0, true), (a, 0, false)].into_iter().collect();
+    let w = super::join::weld(&mut d, None, &at, new, rule, super::join::Limits::TRIM).unwrap();
+    assert_eq!(w.count, 1, "{w:?}");
+    let count = |id| d.node(id).and_then(|n| n.path_data()).map(|p| p.subpaths[0].anchors.len());
+    assert_eq!(count(c), Some(2), "c is left as it was: {w:?}");
 }
 
 /// Review #11545: two ends both within reach of a cut place but not of each other don't join.

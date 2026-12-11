@@ -205,12 +205,22 @@ fn kept_spans(sp: &SubPath, stretches: &[pt::Span], remove: &[bool]) -> Option<V
 /// `sp` without the stretches of `stretches` that `remove` marks, each stretch left a piece of its
 /// own: what [`pt::without_spans`] leaves, divided at every place the subpath is crossed. `None`
 /// when no stretch is marked.
-fn apart(sp: &SubPath, stretches: &[pt::Span], remove: &[bool]) -> Option<Vec<(pt::Span, SubPath)>> {
+/// Each piece also says which of its ends a removed stretch touches (start, end): only those are cut
+/// ends; where the subpath was only divided at a crossing, nothing was cut.
+fn apart(sp: &SubPath, stretches: &[pt::Span], remove: &[bool]) -> Option<Vec<(pt::Span, SubPath, bool, bool)>> {
     if !remove.iter().any(|m| *m) {
         return None;
     }
-    let left = stretches.iter().zip(remove).filter(|(_, m)| !**m).map(|(s, _)| (*s, pt::slice(sp, *s)));
-    Some(left.filter(|(_, p)| p.anchors.len() >= 2).collect())
+    let n = stretches.len();
+    let gone = |i: Option<usize>| i.is_some_and(|i| remove.get(i).copied().unwrap_or(false));
+    let before = |i: usize| if i > 0 { Some(i - 1) } else { sp.closed.then(|| n - 1) };
+    let after = |i: usize| if i + 1 < n { Some(i + 1) } else { sp.closed.then_some(0) };
+    let left = stretches
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !remove.get(*i).copied().unwrap_or(false))
+        .map(|(i, s)| (*s, pt::slice(sp, *s), gone(before(i)), gone(after(i))));
+    Some(left.filter(|(_, p, ..)| p.anchors.len() >= 2).collect())
 }
 
 /// What trimming `path` by `pick` leaves (`on`: the place of `Pick::At` on it): its subpaths then,
@@ -288,15 +298,21 @@ fn trimmed<'a>(
             }
             _ => spans.iter().map(|s| touches(&pt::slice(sp, *s), pick, budget)).collect::<Result<_, _>>()?,
         };
-        let left = if join { kept_spans(sp, spans, &marks) } else { apart(sp, spans, &marks) };
+        let nf = sp.segment_count() as f64;
+        // A subpath's own open ends, told by position along it. Joined, every other end of a piece
+        // touches a removed stretch.
+        let own_end = |u: f64| !sp.closed && (u <= 0.0 || u >= nf);
+        let left = if join {
+            kept_spans(sp, spans, &marks).map(|k| k.into_iter().map(|((from, to), p)| ((from, to), p, !own_end(from), !own_end(to))).collect())
+        } else {
+            apart(sp, spans, &marks)
+        };
         match left {
             Some(pieces) => {
                 count += marks.iter().filter(|m| **m).count();
-                // An end of this subpath's pieces or stretches is a cut unless it is one of the subpath's
-                // own open ends: told by its position along this subpath, not by where it lies (the
-                // subpath may come back to its own start, and other subpaths may end there).
-                let nf = sp.segment_count() as f64;
-                let own = |u: f64| !sp.closed && (u <= 0.0 || u >= nf);
+                // An end of a removed stretch is a cut place unless it is one of the subpath's own open
+                // ends: told by its position along this subpath, not by where it lies (the subpath may
+                // come back to its own start, and other subpaths may end there).
                 let ends = |p: &SubPath| (p.anchors.first().map(|a| a.p), p.anchors.last().map(|a| a.p));
                 let gone: Vec<(pt::Span, SubPath)> = spans
                     .iter()
@@ -307,14 +323,14 @@ fn trimmed<'a>(
                     .collect();
                 for ((from, to), g) in &gone {
                     let (a, b) = ends(g);
-                    cuts.extend(a.filter(|_| !own(*from)));
-                    cuts.extend(b.filter(|_| !own(*to)));
+                    cuts.extend(a.filter(|_| !own_end(*from)));
+                    cuts.extend(b.filter(|_| !own_end(*to)));
                 }
                 removed.extend(gone.into_iter().map(|(_, g)| g));
-                for ((from, to), _) in &pieces {
-                    cut_ends.push((!own(*from), !own(*to)));
+                for (_, _, first, last) in &pieces {
+                    cut_ends.push((*first, *last));
                 }
-                subs.extend(pieces.into_iter().map(|(_, p)| p));
+                subs.extend(pieces.into_iter().map(|(_, p, ..)| p));
             }
             None => {
                 subs.push(sp.clone());

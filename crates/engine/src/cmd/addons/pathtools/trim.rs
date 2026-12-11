@@ -175,7 +175,8 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         sel.remove_all(gone);
-        if let Some(rule) = join_ends {
+        // With no cut place or no new end there is nothing to join: the end index is not built.
+        if let Some(rule) = join_ends.filter(|_| !cuts.is_empty() && !new_ends.is_empty()) {
             // Paths selected through a selected compound path or group they are in, trimmed or not,
             // taken before any join: a path that takes one in is selected in its place, as for a
             // path selected itself, and so on along each join.

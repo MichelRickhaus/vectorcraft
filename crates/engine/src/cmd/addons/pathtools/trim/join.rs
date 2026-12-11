@@ -326,6 +326,11 @@ pub(super) fn weld(d: &mut Document, scope: Option<NodeId>, at: &[Point], new: H
                     }
                 }
                 let Some((a, b)) = pair else { break };
+                // A join can move a path onto a locked artboard: both paths must still be editable now.
+                if let Some(locked) = [a.0, b.0].into_iter().find(|id| !d.is_editable(*id)) {
+                    ends.remove(locked);
+                    continue;
+                }
                 // `keep` is the path whose look and place the joined path keeps; `other` joins it.
                 let (keep, other) = if !is_new(&b) { (b, a) } else { (a, b) };
                 // The ends this join puts back at most (those of both paths now), checked before it is made.
@@ -345,7 +350,12 @@ pub(super) fn weld(d: &mut Document, scope: Option<NodeId>, at: &[Point], new: H
                     join_subpaths_in_node(d, keep.0, (keep.1, other.1), r, None)?;
                 } else {
                     join_two(d, keep.0, other.0, (keep.1, other.1), r, None)?;
-                    out.kept.retain(|k| *k != other.0);
+                    // A path that gave one of several subpaths is still there, and took part.
+                    if d.node(other.0).is_none() {
+                        out.kept.retain(|k| *k != other.0);
+                    } else if !out.kept.contains(&other.0) {
+                        out.kept.push(other.0);
+                    }
                     out.merged.push((keep.0, other.0));
                 }
                 ends.remove(keep.0);
