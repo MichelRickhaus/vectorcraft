@@ -25,8 +25,7 @@ impl Region {
     /// Whether art with the outline points `pts` lies wholly inside the region, by their convex
     /// hull, as the copies kept apart by outline are placed.
     pub fn holds(&self, pts: &[Point]) -> bool {
-        let hull: Vec<Point> = convex_hull(&pts.iter().map(|p| p.to_vec2()).collect::<Vec<_>>()).into_iter().map(|v| v.to_point()).collect();
-        inside(self, &hull)
+        inside(self, &convex_outline(pts))
     }
 
     /// The region `path` fills (each subpath taken as closed); `None` when it has no area.
@@ -312,6 +311,16 @@ impl Grid {
             }
         }
     }
+}
+
+/// The convex hull of `pts`, for [`convex_overlap`].
+pub fn convex_outline(pts: &[Point]) -> Vec<Point> {
+    convex_hull(&pts.iter().map(|p| p.to_vec2()).collect::<Vec<_>>()).into_iter().map(|v| v.to_point()).collect()
+}
+
+/// Whether two convex outlines from [`convex_outline`] overlap; touching is no overlap.
+pub fn convex_overlap(a: &[Point], b: &[Point]) -> bool {
+    hulls_overlap(a, b)
 }
 
 /// The hull of `piece` placed as `pl` says.

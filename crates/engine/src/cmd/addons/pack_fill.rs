@@ -15,7 +15,7 @@ use craft_geom::{Affine, FillRule, Vec2};
 use serde_json::{Value, json};
 use vectorcraft_doc::pack_fill::{PIECES, PackFillSpec};
 use vectorcraft_doc::{Document, Node, NodeId, NodeKind, SymbolBoxes};
-use vectorcraft_pathops::addons::pack_fill::{PackOptions, Piece, Region, pack};
+use vectorcraft_pathops::addons::pack_fill::{PackOptions, Piece, Region, convex_outline, convex_overlap, pack};
 
 use super::super::edit::selected_roots;
 use super::super::object::{as_clipping_path, choice, keep_pixel_aligned, scaling, transform_patterns};
@@ -276,19 +276,35 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
         }
         copies.push(Arc::new(copy));
     }
-    // Kept apart by outline: a copy that snapping to the pixel grid moved out of the shape is left
-    // out (the others keep the outline packing accepted).
+    // Kept apart by outline: a copy that snapping to the pixel grid moved out of the shape, or onto
+    // a copy kept before it, is left out (the others keep the outline packing accepted).
     if set.opts.outlines && snapped.contains(&true) {
         let symbols = d.symbol_boxes();
-        let mut moved = snapped.iter();
-        copies.retain(|c| {
-            if moved.next() != Some(&true) {
-                return true;
-            }
-            let mut pts = vec![];
-            outline_points(c, craft_geom::Point::ZERO, &symbols, &mut pts);
-            region.holds(&pts.iter().map(|v| v.to_point()).collect::<Vec<_>>())
-        });
+        let hulls: Vec<Vec<craft_geom::Point>> = copies
+            .iter()
+            .map(|c| {
+                let mut pts = vec![];
+                outline_points(c, craft_geom::Point::ZERO, &symbols, &mut pts);
+                convex_outline(&pts.iter().map(|v| v.to_point()).collect::<Vec<_>>())
+            })
+            .collect();
+        let boxes: Vec<Option<craft_geom::Rect>> = hulls
+            .iter()
+            .map(|h| h.split_first().map(|(p, rest)| rest.iter().fold(craft_geom::Rect::from_points(*p, *p), |r, q| r.union_pt(*q))))
+            .collect();
+        let mut keep = vec![true; copies.len()];
+        for i in (0..copies.len()).filter(|&i| snapped[i]) {
+            let clashes = |j: usize| {
+                j != i
+                    && keep[j]
+                    && (j < i || !snapped[j])
+                    && boxes[i].zip(boxes[j]).is_some_and(|(a, b)| a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
+                    && convex_overlap(&hulls[i], &hulls[j])
+            };
+            keep[i] = region.holds(&hulls[i]) && !(0..copies.len()).any(clashes);
+        }
+        let mut k = keep.iter();
+        copies.retain(|_| k.next() == Some(&true));
     }
     let copy_ids = copies.iter().map(|c| c.id).collect();
     let art = if set.clip {

@@ -322,3 +322,37 @@ fn a_stroke_rounded_by_the_pixel_grid_keeps_copies_inside() {
         }
     }
 }
+
+/// Kept apart by outline, copies the pixel grid moved are checked against the others again: two
+/// copies apart before snapping may overlap after.
+#[test]
+fn copies_rounded_by_the_pixel_grid_stay_apart() {
+    let mut overlapped = vec![];
+    for seed in 0..300u64 {
+        let mut s = Session::new();
+        s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+        let shape = id(&s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 100, "height": 100})).unwrap());
+        let piece = id(&s.execute("shape.rectangle", &json!({"x": 300, "y": 20, "width": 10, "height": 10})).unwrap());
+        s.execute("select.set", &json!({"ids": [piece.0]})).unwrap();
+        s.execute("stroke.set", &json!({"weight": 2})).unwrap();
+        s.execute("object.setPixelAligned", &json!({"id": piece.0})).unwrap();
+        s.execute("select.set", &json!({"ids": [shape.0, piece.0]})).unwrap();
+        let r = s
+            .execute(
+                "addon.packFill.make",
+                &json!({"container": shape.0, "copies": 2, "seed": seed, "evenness": 1, "scale": 80, "scaleStrokes": true, "method": "outlines"}),
+            )
+            .unwrap();
+        let d = &s.doc().unwrap().doc;
+        let boxes: Vec<_> = d.node(id(&r)).unwrap().children().unwrap().iter().skip(2).filter_map(|c| c.visual_bounds()).collect();
+        for (i, a) in boxes.iter().enumerate() {
+            for b in &boxes[i + 1..] {
+                let o = a.intersect(*b);
+                if o.width() > 1e-6 && o.height() > 1e-6 {
+                    overlapped.push((seed, *a, *b));
+                }
+            }
+        }
+    }
+    assert!(overlapped.is_empty(), "{} overlaps, first {:?}", overlapped.len(), overlapped.first());
+}
