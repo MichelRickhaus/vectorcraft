@@ -61,8 +61,10 @@ pub const FIXED_RANGE: (f64, f64) = (0.01, 1_000_000.0);
 pub const WINDING_RANGE: (f64, f64) = pt::WINDING;
 /// The range of the anchor count above which crossings wait for I.
 pub const LIMIT_RANGE: (u64, u64) = (1, 100_000_000);
-/// The most other ends a drag changes with the one dragged.
+/// The most other ends a drag changes with the one dragged; past it only the dragged path changes.
 const MAX_ALSO: usize = 10_000;
+/// The status line when more paths are selected than a drag changes together.
+const TOO_MANY: &str = "More than 10,000 other paths are selected: only the dragged path changes.";
 /// The tool's yes-or-no options, each with its default.
 pub const SWITCHES: [(&str, bool); 9] = [
     ("straightFixed", false),
@@ -251,10 +253,11 @@ impl ExtendPathTool {
         out
     }
 
-    /// The other selected open paths' ends that change with `end`: each path's end nearest it.
-    fn also(&self, cx: &ToolContext, end: &End) -> Vec<(NodeId, usize, bool)> {
+    /// The other selected open paths' ends that change with `end`: each path's end nearest it. None
+    /// when there are more than [`MAX_ALSO`]: changing only some of them would go unnoticed.
+    fn also(&self, cx: &ToolContext, end: &End) -> Option<Vec<(NodeId, usize, bool)>> {
         if !self.on("all") {
-            return vec![];
+            return Some(vec![]);
         }
         let mut out = vec![];
         for &id in &cx.selection.objects {
@@ -267,13 +270,13 @@ impl ExtendPathTool {
                     continue;
                 }
                 let (Some(a), Some(b)) = (sp.anchors.first(), sp.anchors.last()) else { continue };
-                out.push((id, si, a.p.distance(end.p) <= b.p.distance(end.p)));
-                if out.len() >= MAX_ALSO {
-                    return out;
+                if out.len() == MAX_ALSO {
+                    return None;
                 }
+                out.push((id, si, a.p.distance(end.p) <= b.p.distance(end.p)));
             }
         }
-        out
+        Some(out)
     }
 
     /// The length a drag to `p` asks for: back over the end none; else snapped to a crossing and
@@ -433,8 +436,12 @@ impl Tool for ExtendPathTool {
                 self.forced = false;
                 let snaps = self.crossings(cx, &end);
                 let also = self.also(cx, &end);
-                self.drag = Some(Drag { end, length: 0.0, snapped: None, snaps, also, at: None });
-                vec![Action::Begin(LABEL.into())]
+                let mut acts = vec![Action::Begin(LABEL.into())];
+                if also.is_none() {
+                    acts.push(Action::Status(TOO_MANY.into()));
+                }
+                self.drag = Some(Drag { end, length: 0.0, snapped: None, snaps, also: also.unwrap_or_default(), at: None });
+                acts
             }
             PointerKind::Drag | PointerKind::Up if self.marquee.is_some() => {
                 let Some((start, _, toggle)) = self.marquee.take() else { return vec![] };
@@ -483,7 +490,7 @@ impl Tool for ExtendPathTool {
             ToolKey::Letter('a') if dragging => {
                 self.flip("all");
                 let also = match &self.drag {
-                    Some(d) => self.also(cx, &d.end),
+                    Some(d) => self.also(cx, &d.end).unwrap_or_default(),
                     None => vec![],
                 };
                 if let Some(d) = self.drag.as_mut() {
@@ -819,6 +826,32 @@ mod tests {
         let Some(Action::Preview(_, params)) = drag.first() else { panic!("{drag:?}") };
         assert!(params.get("also").is_none());
         assert_eq!(t.options()["all"], json!(false));
+    }
+
+    /// Past the limit, a drag changes only the dragged path and says why, rather than some of the others.
+    #[test]
+    fn too_many_other_paths_change_none_of_them_and_say_so() {
+        let (mut d, id) = doc_with_line();
+        let l = d.layers[0].id;
+        let mut objects = vec![id];
+        for i in 0..=MAX_ALSO {
+            let o = d.alloc_id();
+            let y = 200.0 + (i % 100) as f64;
+            let sp = SubPath::polyline(&[Point::new(10.0, y), Point::new(20.0, y)], false);
+            d.insert(Some(l), 0, Node::path(o, PathData::single(sp), Appearance::default_art())).unwrap();
+            objects.push(o);
+        }
+        let sel = Selection { objects, ..Selection::default() };
+        let p = paint();
+        let cx = cx(&d, &sel, &p);
+        let mut t = ExtendPathTool::default();
+        t.set_option("intersections", &json!(false));
+        let down = t.pointer(&cx, &ev(PointerKind::Down, 200.0, 100.0));
+        assert_eq!(down, vec![Action::Begin(LABEL.into()), Action::Status(TOO_MANY.into())]);
+        let drag = t.pointer(&cx, &ev(PointerKind::Drag, 230.0, 100.0));
+        let Some(Action::Preview(_, params)) = drag.first() else { panic!("{drag:?}") };
+        assert!(params.get("also").is_none(), "none of the others: {:?}", params.get("also").map(|a| a.as_array().map(Vec::len)));
+        assert_eq!(params["id"], json!(id.0));
     }
 
     /// With Q on, each other path's change varies at random within the most variation, the same in
