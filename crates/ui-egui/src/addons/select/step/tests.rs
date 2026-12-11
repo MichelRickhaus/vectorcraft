@@ -209,3 +209,24 @@ fn a_rollback_ends_the_stepping() {
     host::open_item(&mut app, "Selection Tools", "Replace This Match");
     assert_eq!(app.ui.status, "The document went back to an earlier state. Open Replace Matching Shapes again to go on.");
 }
+
+/// Review: after the document goes back to an earlier state (here File › Revert), the list kept no
+/// longer steps: its ids may name other art now. Selecting one of them alone gives nothing to step.
+#[test]
+fn a_revert_drops_the_list_next_match_follows() {
+    let (mut app, [a, b, _]) = app();
+    host::open_item(&mut app, "Selection Tools", "Next Match");
+    assert_eq!(selected(&app), vec![a]);
+    app.run("select.set", json!({"ids": [b.0]})).unwrap();
+    assert!(super::enabled(&app), "b is in the list kept");
+    app.session.doc_mut().unwrap().reverts += 1;
+    assert!(!super::enabled(&app), "the list is gone after a revert");
+    host::open_item(&mut app, "Selection Tools", "Next Match");
+    assert_eq!(selected(&app), vec![b], "nothing stepped");
+    app.session.doc_mut().unwrap().history_restores += 1;
+    app.run("select.set", json!({"ids": [a.0, b.0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Next Match");
+    assert_eq!(selected(&app), vec![a], "a new list from the selection steps again");
+    host::open_item(&mut app, "Selection Tools", "Next Match");
+    assert_eq!(selected(&app), vec![b]);
+}

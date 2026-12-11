@@ -34,7 +34,7 @@ struct Stepping {
     members: Vec<NodeId>,
     /// The document's history restores (Undo, Redo, a history state), File › Revert replacements and
     /// rollbacks (leaving symbol editing unchanged) when the stepping began: one since may have freed
-    /// ids the params name, so it ends the stepping.
+    /// ids the list or the params name, so it ends the stepping.
     restores: (u64, u64, u64),
 }
 
@@ -65,7 +65,13 @@ fn kept(app: &VectorcraftApp) -> Option<Stepping> {
     (kept.document == st.uid && sel.len() == 1 && kept.ids.contains(&sel[0])).then_some(kept)
 }
 
-/// The objects to step through: the selection when it has several; else the list kept.
+/// The document's history restores, File › Revert replacements and rollbacks so far.
+fn restores(st: &vectorcraft_engine::DocState) -> (u64, u64, u64) {
+    (st.history_restores, st.reverts, st.rollbacks)
+}
+
+/// The objects to step through: the selection when it has several; else the list kept, unless the
+/// document went back to an earlier state since (its ids may name other art now).
 fn list(app: &VectorcraftApp) -> Option<Stepping> {
     let st = app.session.active()?;
     if st.selection.objects.len() >= 2 {
@@ -75,10 +81,10 @@ fn list(app: &VectorcraftApp) -> Option<Stepping> {
             replace: None,
             pick_from: 0,
             members: vec![],
-            restores: (0, 0, 0),
+            restores: restores(st),
         });
     }
-    kept(app)
+    kept(app).filter(|k| k.restores == restores(st))
 }
 
 /// Selects the next object of the list, or the previous one with `back`, and brings it into view.
@@ -92,8 +98,8 @@ pub(crate) fn run(app: &mut VectorcraftApp, back: bool) -> Result<Value, String>
 pub(crate) fn start(app: &mut VectorcraftApp, replace: Value) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let members = members(app, &replace);
-    let restores = (st.history_restores, st.reverts, st.rollbacks);
-    let stepping = Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0, members, restores };
+    let stepping =
+        Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0, members, restores: restores(st) };
     go(app, stepping, false)
 }
 
@@ -117,7 +123,7 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     let i = k.ids.iter().position(|id| *id == current).ok_or("no match selected")?;
     let mut p = k.replace.clone().unwrap_or_default();
     // An Undo since may have freed ids the params name (the replacement could be other art now).
-    if app.session.active().is_some_and(|st| (st.history_restores, st.reverts, st.rollbacks) != k.restores) {
+    if app.session.active().is_some_and(|st| restores(st) != k.restores) {
         if let Some(ctx) = app.ui_ctx.clone() {
             ctx.data_mut(|d| d.remove::<Stepping>(key()));
         }
