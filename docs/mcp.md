@@ -19331,24 +19331,26 @@ Commands:
   60,000,000 pairs of segments to compare in all, when the curves are too tangled to find where they cross, or when
   checking `points` against the paths would take more than 60,000,000 comparisons. These rules are VectorCraft's own.
 
-  `joinEnds` (false by default; true, or `{sameLayer?, sameStyle?}`) welds each new end the trim leaves to another open
-  end lying on it (within 0.001 pt), as Join does, the anchor where they meet keeping both handles: to an end that was
-  there before when there is one, that path keeping its look, layer and place, otherwise to another new end, the lower
-  path in paint order keeping its look; every join to an end that was there before is made first, at every place, so a
-  pair of new ends never takes an end an old one could have joined. The two ends of one subpath close it. `sameLayer` (default true) joins only
-  paths on the same top-level layer, `sameStyle` (default false) only paths with the same appearance, opacity and
-  blending mode (for a member of a compound path, the compound path's, which is what is drawn). Only editable paths in scope take part, as for the trim, checked again before each join (a join
-  can move a path onto a locked artboard). A path that takes in a selected path, or a
-  piece of one (also one selected through the compound path or group it is in), is selected in its place. The joining is part of the trim's undo step. Its work is bounded: the open
-  ends are gathered once per trim by position, and a trim joins at no more than 4,000 places, makes no more than 1,000
-  joins, compares no more than 100,000 pairs of ends (every pair looked at, also two too far apart to join), looks at no more than 1,000,000 ends (a lookup stops before going
-  past it) and puts back no more than 1,000,000 ends into its index after joins (checked before each join). Two ends join only when they lie within 0.001 pt of each other, not only of the cut. Only ends a cut made
-  are new, told by their place along the subpath the cut was made in (not by where other subpaths end, nor by
-  where the subpath itself passes again; with `join: false`, ends where a path is only divided at a crossing are not
-  new): a subpath the trim leaves whole
-  keeps its ends as they were, and the clipping path of a clip group or a
-  clipped layer (the members of a compound clipping path included) takes no part. Direct-selected anchors and
-  segments on a path a join changes are deselected. Past a limit the trim still applies, every join made is whole
+  `joinEnds` (false by default; true, or `{sameLayer?, sameStyle?}`) welds each new end the trim leaves to another
+  open end lying on it (within 0.001 pt), as Join does, the anchor where they meet keeping both handles: to an end
+  that was there before when there is one, that path keeping its look, layer and place, otherwise to another new end,
+  the lower path in paint order keeping its look; every join to an end that was there before is made first, at every
+  place, so a pair of new ends never takes an end an old one could have joined. The two ends of one subpath close it.
+  `sameLayer` (default true) joins only paths on the same top-level layer, `sameStyle` (default false) only paths with
+  the same appearance, opacity and blending mode (for a member of a compound path, the compound path's, which is what
+  is drawn). Only editable paths in scope take part, as for the trim, checked again before each join (a join can move
+  a path onto a locked artboard). A path that takes in a selected path, or a piece of one (also one selected through
+  the compound path or group it is in), is selected in its place. The joining is part of the trim's undo step. Its
+  work is bounded: the open ends near the cut places are gathered once per trim by position, and a trim joins at no
+  more than 4,000 places, makes no more than 1,000 joins, compares no more than 100,000 pairs of ends (every pair
+  looked at, also two too far apart to join), looks at no more than 1,000,000 ends (a lookup stops before going past
+  it) and puts back no more than 1,000,000 ends into its index after joins (checked before each join). Two ends join
+  only when they lie within 0.001 pt of each other, not only of the cut. Only ends a cut made are new, told by their
+  place along the subpath the cut was made in (not by where other subpaths end, nor by where the subpath itself passes
+  again; with `join: false`, ends where a path is only divided at a crossing take part in no join, as no end would be
+  there with `join` on): a subpath the trim leaves whole keeps its ends as they were, and the clipping path of a clip
+  group or a clipped layer (the members of a compound clipping path included) takes no part. Direct-selected anchors
+  and segments on a path a join changes are deselected. Past a limit the trim still applies, every join made is whole
   and the other new ends stay open where the trim left them; the result then has `joinLimit: true`. With `joinEnds`
   the result also has `joined`, the number of joins, and `ids` lists the paths left after joining.
   → `{ids, removed}`: the paths left of those trimmed, and the stretches removed.

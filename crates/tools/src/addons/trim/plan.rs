@@ -73,6 +73,9 @@ pub struct Trimmed {
     /// For each subpath of `pieces`, in order (the pieces one after another): whether its first and
     /// its last anchor are where a cut was made (not an open end the subpath had before).
     pub cut_ends: Vec<(bool, bool)>,
+    /// For each subpath of `pieces`, as `cut_ends`: whether its first and its last anchor are where the
+    /// trim only divided the path at a crossing (with `join` off), neither a cut nor an end before.
+    pub divided_ends: Vec<(bool, bool)>,
     /// Where cuts were made: the ends of the removed stretches that were not open ends before.
     pub cuts: Vec<Point>,
     /// How many stretches were removed.
@@ -167,9 +170,9 @@ fn touches(piece: &SubPath, pick: &Pick, budget: &mut usize) -> Result<bool, Too
     }
 }
 
-/// What a trim leaves of a path: its subpaths, which of their ends a cut made, the stretches
-/// removed, the cut places and how many stretches.
-type Cut = (Vec<SubPath>, Vec<(bool, bool)>, Vec<SubPath>, Vec<Point>, usize);
+/// What a trim leaves of a path: its subpaths, which of their ends a cut made and which ones it only
+/// divided the path at, the stretches removed, the cut places and how many stretches.
+type Cut = (Vec<SubPath>, Vec<(bool, bool)>, Vec<(bool, bool)>, Vec<SubPath>, Vec<Point>, usize);
 
 /// What [`pt::without_spans`] leaves, each piece with where it runs on `sp` (on a closed subpath a
 /// piece through its first anchor ends past the segment count), so its ends can be told by
@@ -287,6 +290,7 @@ fn trimmed<'a>(
     };
     let mut subs = vec![];
     let mut cut_ends = vec![];
+    let mut divided_ends = vec![];
     let mut removed = vec![];
     let mut cuts = vec![];
     let mut count = 0;
@@ -327,18 +331,21 @@ fn trimmed<'a>(
                     cuts.extend(b.filter(|_| !own_end(*to)));
                 }
                 removed.extend(gone.into_iter().map(|(_, g)| g));
-                for (_, _, first, last) in &pieces {
+                for ((from, to), _, first, last) in &pieces {
                     cut_ends.push((*first, *last));
+                    // Neither the subpath's own end nor a cut: the trim only divided the path there.
+                    divided_ends.push((!*first && !own_end(*from), !*last && !own_end(*to)));
                 }
                 subs.extend(pieces.into_iter().map(|(_, p, ..)| p));
             }
             None => {
                 subs.push(sp.clone());
                 cut_ends.push((false, false));
+                divided_ends.push((false, false));
             }
         }
     }
-    Ok((count > 0).then_some((subs, cut_ends, removed, cuts, count)))
+    Ok((count > 0).then_some((subs, cut_ends, divided_ends, removed, cuts, count)))
 }
 
 /// What `pick` removes from the document's paths, bottom to top. With `isolation` (the isolated
@@ -405,7 +412,9 @@ pub fn plan_joined(
         let Some((id, path, b)) = parts.get(i) else { continue };
         let reach = b.inflate(1e-3, 1e-3);
         let others = || parts.iter().enumerate().filter(|(j, (_, _, ob))| *j != i && reach.overlaps(*ob)).map(|(_, (_, o, _))| *o).collect();
-        let Some((subs, cut_ends, removed, cuts, count)) = trimmed(*id, path, &others, pick, on, join, &mut budget, &mut work, stretches)? else {
+        let Some((subs, cut_ends, divided_ends, removed, cuts, count)) =
+            trimmed(*id, path, &others, pick, on, join, &mut budget, &mut work, stretches)?
+        else {
             continue;
         };
         // A path of one subpath becomes a path per piece; the pieces of one with more stay its subpaths.
@@ -414,7 +423,7 @@ pub fn plan_joined(
             (1, false) => subs.into_iter().map(PathData::single).collect(),
             _ => vec![PathData::new(subs)],
         };
-        out.push(Trimmed { id: *id, pieces, removed, cut_ends, cuts, count });
+        out.push(Trimmed { id: *id, pieces, removed, cut_ends, divided_ends, cuts, count });
     }
     Ok(out)
 }

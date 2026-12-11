@@ -112,13 +112,15 @@ struct Ends {
     reindexed: usize,
     /// Ends looked at by lookups.
     scanned: usize,
+    /// The cells lookups read (those around the cut places): only ends in them are indexed.
+    near: HashSet<Cell>,
 }
 
 impl Ends {
     /// One walk of `d`: in isolation mode (`scope`) only paths inside the isolated object. The
     /// clipping path of a clip group or a clipped layer is left out whole, the members of a
     /// compound clipping path included, as the trim leaves them out.
-    fn new(d: &Document, scope: Option<NodeId>) -> Ends {
+    fn new(d: &Document, scope: Option<NodeId>, near: HashSet<Cell>) -> Ends {
         let editable = d.editable();
         let mut masks = HashSet::new();
         d.walk(|n| {
@@ -140,7 +142,7 @@ impl Ends {
                 ids.push(n.id);
             }
         });
-        let mut ends = Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: 0 };
+        let mut ends = Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: 0, near };
         for (i, id) in ids.into_iter().enumerate() {
             ends.order.insert(id, i);
             ends.add(d, id);
@@ -148,7 +150,7 @@ impl Ends {
         ends
     }
 
-    /// Puts the ends of path `id` (one in scope) into the grid; returns how many.
+    /// Puts the ends of path `id` (one in scope) near a cut place into the grid; returns how many.
     fn add(&mut self, d: &Document, id: NodeId) -> usize {
         let Some(path) = d.node(id).and_then(|n| n.path_data()) else { return 0 };
         let mut n = 0;
@@ -156,6 +158,10 @@ impl Ends {
             for (first, a) in [(true, sp.anchors.first()), (false, sp.anchors.last())] {
                 let Some(a) = a else { continue };
                 let (c, e) = (cell(a.p), (id, si, first));
+                // Far from every cut place no lookup reads it.
+                if !self.near.contains(&c) {
+                    continue;
+                }
                 self.cells.entry(c).or_default().insert(e, a.p);
                 self.by_path.entry(id).or_default().push((c, e));
                 n += 1;
@@ -285,10 +291,27 @@ pub(super) struct Welded {
 /// (that path keeps its look, layer and place), and otherwise another new end, the lower path in
 /// paint order keeping its look. The two ends of one subpath close it.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn weld(d: &mut Document, scope: Option<NodeId>, at: &[Point], new: HashSet<End>, rule: JoinRule, limits: Limits) -> Result<Welded> {
+pub(super) fn weld(
+    d: &mut Document,
+    scope: Option<NodeId>,
+    at: &[Point],
+    new: HashSet<End>,
+    divided: HashSet<End>,
+    rule: JoinRule,
+    limits: Limits,
+) -> Result<Welded> {
     let mut out = Welded::default();
-    let mut ends = Ends::new(d, scope);
+    // Lookups read the cells around each place: only ends there are indexed.
+    let near: HashSet<Cell> = at
+        .iter()
+        .flat_map(|p| {
+            let (cx, cy) = cell(*p);
+            (cx - 1..=cx + 1).flat_map(move |x| (cy - 1..=cy + 1).map(move |y| (x, y)))
+        })
+        .collect();
+    let mut ends = Ends::new(d, scope, near);
     let mut new = new;
+    let mut divided = divided;
     let mut pairs = 0usize;
     // First every new end that can join an end that was there before, at every place; then new ends
     // to each other. So a pair of new ends never takes an end that an old one could have joined.
@@ -300,6 +323,8 @@ pub(super) fn weld(d: &mut Document, scope: Option<NodeId>, at: &[Point], new: H
                     out.limited = true;
                     break 'passes;
                 };
+                // Ends where the trim only divided a path take part in no join.
+                let here: Vec<(End, Point)> = here.into_iter().filter(|(e, _)| !divided.contains(e)).collect();
                 let is_new = |e: &End| new.contains(e);
                 let mut pair = None;
                 'find: for (a, pa) in here.iter().filter(|(e, _)| is_new(e)) {
@@ -371,6 +396,7 @@ pub(super) fn weld(d: &mut Document, scope: Option<NodeId>, at: &[Point], new: H
                     }
                 }
                 after_join(&mut new, keep, other);
+                after_join(&mut divided, keep, other);
                 out.count += 1;
                 if !out.kept.contains(&keep.0) {
                     out.kept.push(keep.0);

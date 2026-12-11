@@ -1322,10 +1322,10 @@ fn the_ends_looked_at_count_against_a_limit() {
     let tight = super::join::Limits { scanned: 1, ..super::join::Limits::TRIM };
     // Both ends of each piece the trim left, as new.
     let new: std::collections::HashSet<super::join::End> = fresh.iter().flat_map(|id| [(*id, 0, true), (*id, 0, false)]).collect();
-    let w = super::join::weld(&mut d, None, &at, new.clone(), rule, tight).unwrap();
+    let w = super::join::weld(&mut d, None, &at, new.clone(), Default::default(), rule, tight).unwrap();
     assert!(w.limited && w.count == 0, "{w:?}");
     assert!(w.scanned <= 1, "the lookup stops at the limit, not after it: {w:?}");
-    let w = super::join::weld(&mut d, None, &at, new, rule, super::join::Limits::TRIM).unwrap();
+    let w = super::join::weld(&mut d, None, &at, new, Default::default(), rule, super::join::Limits::TRIM).unwrap();
     assert!(!w.limited && w.count == 1, "{w:?}");
 }
 
@@ -1341,9 +1341,9 @@ fn pairs_too_far_apart_to_join_count_against_the_limit() {
     let at = [craft_geom::Point::new(100.0, 100.0)];
     let new: std::collections::HashSet<super::join::End> = [(a, 0, false)].into_iter().collect();
     let none = super::join::Limits { pairs: 0, ..super::join::Limits::TRIM };
-    let w = super::join::weld(&mut d, None, &at, new.clone(), rule, none).unwrap();
+    let w = super::join::weld(&mut d, None, &at, new.clone(), Default::default(), rule, none).unwrap();
     assert!(w.limited && w.count == 0, "the one pair looked at is past a limit of none: {w:?}");
-    let w = super::join::weld(&mut d, None, &at, new, rule, super::join::Limits::TRIM).unwrap();
+    let w = super::join::weld(&mut d, None, &at, new, Default::default(), rule, super::join::Limits::TRIM).unwrap();
     assert!(!w.limited && w.count == 0, "too far apart to join: {w:?}");
 }
 
@@ -1453,7 +1453,7 @@ fn a_new_end_joins_an_old_end_before_another_new_one() {
     let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
     let at = [craft_geom::Point::new(100.0, 100.0), craft_geom::Point::new(100.0, 100.0008)];
     let new: std::collections::HashSet<super::join::End> = [(a, 0, false), (b, 0, false)].into_iter().collect();
-    let w = super::join::weld(&mut d, None, &at, new, rule, super::join::Limits::TRIM).unwrap();
+    let w = super::join::weld(&mut d, None, &at, new, Default::default(), rule, super::join::Limits::TRIM).unwrap();
     assert_eq!(w.count, 1, "{w:?}");
     let count = |id| d.node(id).and_then(|n| n.path_data()).map(|p| p.subpaths[0].anchors.len());
     assert_eq!((count(a), count(b), count(c)), (Some(2), None, Some(3)), "b joined c, a stays open: {w:?}");
@@ -1473,7 +1473,7 @@ fn a_join_that_would_pass_the_reindex_limit_is_not_made() {
     let new: std::collections::HashSet<super::join::End> = [(a, 0, false)].into_iter().collect();
     let tight = super::join::Limits { reindexed: 1, ..super::join::Limits::TRIM };
     let mut limited = base.clone();
-    let w = super::join::weld(&mut limited, None, &at, new.clone(), rule, tight).unwrap();
+    let w = super::join::weld(&mut limited, None, &at, new.clone(), Default::default(), rule, tight).unwrap();
     assert!(w.limited && w.count == 0, "{w:?}");
     // Nothing moved: no end was snapped before the limit was checked.
     for id in [a, b] {
@@ -1481,7 +1481,7 @@ fn a_join_that_would_pass_the_reindex_limit_is_not_made() {
     }
     // Room for the ends of both paths: the join is made.
     let exact = super::join::Limits { reindexed: 4, ..super::join::Limits::TRIM };
-    let w = super::join::weld(&mut base.clone(), None, &at, new, rule, exact).unwrap();
+    let w = super::join::weld(&mut base.clone(), None, &at, new, Default::default(), rule, exact).unwrap();
     assert!(!w.limited && w.count == 1, "{w:?}");
 }
 
@@ -1539,10 +1539,53 @@ fn a_path_a_join_moves_onto_a_locked_artboard_takes_no_further_join() {
     let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
     let at = [craft_geom::Point::new(1100.0, 1100.0), craft_geom::Point::new(1100.0, 1300.0)];
     let new: std::collections::HashSet<super::join::End> = [(a, 0, true), (a, 0, false)].into_iter().collect();
-    let w = super::join::weld(&mut d, None, &at, new, rule, super::join::Limits::TRIM).unwrap();
+    let w = super::join::weld(&mut d, None, &at, new, Default::default(), rule, super::join::Limits::TRIM).unwrap();
     assert_eq!(w.count, 1, "{w:?}");
     let count = |id| d.node(id).and_then(|n| n.path_data()).map(|p| p.subpaths[0].anchors.len());
     assert_eq!(count(c), Some(2), "c is left as it was: {w:?}");
+}
+
+/// Pre-review: with `join: false`, an end where the trim only divided a path is not an end that was
+/// there before either: a cut end at that place joins the path whose end was there, as with `join`
+/// on.
+#[test]
+fn a_cut_end_joins_an_old_end_not_one_the_trim_only_divided() {
+    let mut s = session();
+    let h = line(&mut s, &[(0.0, 100.0), (300.0, 100.0)], false);
+    let low = line(&mut s, &[(100.0, 90.0), (100.0, 150.0)], false);
+    let up = line(&mut s, &[(200.0, 0.0), (200.0, 200.0)], false);
+    s.edit("look", |d, _| {
+        d.node_mut(low).unwrap().opacity = 0.5;
+        Ok(())
+    })
+    .unwrap();
+    // Untouched, ending where the upright crosses h.
+    let o = line(&mut s, &[(250.0, 150.0), (200.0, 100.0)], false);
+    let pick = json!({"points": [[50, 90], [50, 110], [50, 60], [210, 60]], "join": false, "joinEnds": {"sameStyle": true}});
+    let r = s.execute(TRIM, &pick).unwrap();
+    assert_eq!(r["joined"], json!(1), "{r}");
+    // The upright's cut end joined o (o keeps its place), not a piece of h.
+    assert!(exists(&s, o) && !exists(&s, up), "{r}");
+    assert!(runs_through(&s, o, &[(250.0, 150.0), (200.0, 100.0), (200.0, 200.0)]), "{:?}", anchors(&s, o));
+    assert!(exists(&s, h));
+}
+
+/// Pre-review: only ends near a cut place are indexed, so a path's far ends count for nothing: a
+/// join whose paths have many ends far away is made within a small reindex budget.
+#[test]
+fn only_ends_near_the_cut_places_are_indexed() {
+    let mut s = session();
+    let far: String = (0..10).map(|k| format!(" M{} 250 L{} 250", 300 + 10 * k, 305 + 10 * k)).collect();
+    let a = svg(&mut s, &format!("M0 100 L100 100{far}"));
+    let b = line(&mut s, &[(100.0005, 100.0), (200.0, 200.0)], false);
+    let base: vectorcraft_doc::Document = (*s.doc().unwrap().doc).clone();
+    let rule = super::join::join_rule(&json!({"joinEnds": true})).unwrap().unwrap();
+    let at = [craft_geom::Point::new(100.0, 100.0)];
+    let new: std::collections::HashSet<super::join::End> = [(a, 0, false)].into_iter().collect();
+    // The near ends: a's and b's at the place, one each.
+    let small = super::join::Limits { reindexed: 2, ..super::join::Limits::TRIM };
+    let w = super::join::weld(&mut base.clone(), None, &at, new, Default::default(), rule, small).unwrap();
+    assert!(!w.limited && w.count == 1, "{w:?} {b:?}");
 }
 
 /// Review #11545: two ends both within reach of a cut place but not of each other don't join.

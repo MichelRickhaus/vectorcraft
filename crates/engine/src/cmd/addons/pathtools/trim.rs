@@ -93,7 +93,8 @@ fn pick(p: &Value) -> Result<Pick> {
 }
 
 /// A path to trim: its id, the pieces that take its place, and which of their ends cuts made.
-type Planned = (NodeId, Vec<craft_geom::PathData>, Vec<(bool, bool)>);
+/// A path trimmed: its pieces, and for each piece subpath its cut ends and its divided ends.
+type Planned = (NodeId, Vec<craft_geom::PathData>, Vec<(bool, bool)>, Vec<(bool, bool)>);
 
 fn trim(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = "addon.pathtools.trim";
@@ -111,7 +112,7 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => join::places(trimmed.iter().flat_map(|t| t.cuts.iter().copied())),
         None => (vec![], false),
     };
-    let plan: Vec<Planned> = trimmed.into_iter().map(|t| (t.id, t.pieces, t.cut_ends)).collect();
+    let plan: Vec<Planned> = trimmed.into_iter().map(|t| (t.id, t.pieces, t.cut_ends, t.divided_ends)).collect();
     if plan.is_empty() {
         let mut r = json!({ "ids": [], "removed": 0 });
         if join_ends.is_some() {
@@ -138,7 +139,10 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         let mut gone: Vec<NodeId> = vec![];
         // The ends cuts made, on the paths that take the pieces' places.
         let mut new_ends: HashSet<join::End> = HashSet::new();
-        for (id, pieces, cut_ends) in plan {
+        // The ends where the trim only divided a path (`join` off): no join takes them, as no end
+        // would be there with `join` on.
+        let mut divided: HashSet<join::End> = HashSet::new();
+        for (id, pieces, cut_ends, divided_ends) in plan {
             let selected = selected_ids.contains(&id);
             sel.anchors.remove(&id);
             sel.segments.remove(&id);
@@ -146,15 +150,19 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
             let made = replace_with_pieces(d, &mut beside, id, pieces)?;
             // Each piece became a path, in order, its subpaths in order.
             if made.len() == shapes.len() {
-                let mut flags = cut_ends.iter();
+                let mut flags = cut_ends.iter().zip(&divided_ends);
                 for (n, count) in made.iter().zip(&shapes) {
                     for si in 0..*count {
-                        let Some((first, last)) = flags.next() else { break };
-                        if *first {
-                            new_ends.insert((*n, si, true));
+                        let Some(((first, last), (split_first, split_last))) = flags.next() else { break };
+                        for (on, end) in [(*first, true), (*last, false)] {
+                            if on {
+                                new_ends.insert((*n, si, end));
+                            }
                         }
-                        if *last {
-                            new_ends.insert((*n, si, false));
+                        for (on, end) in [(*split_first, true), (*split_last, false)] {
+                            if on {
+                                divided.insert((*n, si, end));
+                            }
                         }
                     }
                 }
@@ -190,7 +198,7 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
                     });
                 }
             }
-            welded = join::weld(d, root, &cuts, std::mem::take(&mut new_ends), rule, join::Limits::TRIM)?;
+            welded = join::weld(d, root, &cuts, std::mem::take(&mut new_ends), divided, rule, join::Limits::TRIM)?;
             // A path a join changed has its anchors numbered anew: what was direct-selected on it goes.
             for id in &welded.changed {
                 sel.anchors.remove(id);
