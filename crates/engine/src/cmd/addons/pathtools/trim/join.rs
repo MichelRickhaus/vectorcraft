@@ -360,6 +360,9 @@ pub(super) fn weld(
     // art: the live check below is for objects a join of this trim changed, when there is one.
     let locks = !d.locked_artboards().is_empty();
     let mut touched: HashSet<NodeId> = HashSet::new();
+    // Each touched object's editability as measured since its last join: measured again only after
+    // a join changes it, so at most twice per join.
+    let mut live: HashMap<NodeId, bool> = HashMap::new();
     let mut pairs = 0usize;
     // First every new end that can join an end that was there before, at every place; then new ends
     // to each other. So a pair of new ends never takes an end that an old one could have joined.
@@ -401,8 +404,15 @@ pub(super) fn weld(
                 let Some((a, b)) = pair else { break };
                 // A join can move a path onto a locked artboard: a path in an object a join changed must still
                 // be editable now.
-                let moved = |id: &NodeId| locks && ends.top.get(id).is_some_and(|t| touched.contains(t));
-                if let Some(locked) = [a.0, b.0].into_iter().find(|id| moved(id) && !d.is_editable(*id)) {
+                let mut locked = None;
+                for id in [a.0, b.0] {
+                    let Some(&t) = ends.top.get(&id).filter(|t| locks && touched.contains(*t)) else { continue };
+                    if !*live.entry(t).or_insert_with(|| d.is_editable(id)) {
+                        locked = Some(id);
+                        break;
+                    }
+                }
+                if let Some(locked) = locked {
                     ends.remove(locked);
                     continue;
                 }
@@ -438,7 +448,10 @@ pub(super) fn weld(
                 ends.remove(keep.0);
                 ends.remove(other.0);
                 for id in [keep.0, other.0] {
-                    touched.extend(ends.top.get(&id).copied());
+                    if let Some(&t) = ends.top.get(&id) {
+                        touched.insert(t);
+                        live.remove(&t);
+                    }
                 }
                 ends.reindexed += back;
                 ends.add(d, keep.0);
