@@ -9,6 +9,7 @@ pub mod cutting;
 pub(crate) mod dialogs;
 pub mod document;
 pub mod image;
+pub mod pack_fill;
 pub mod packaging;
 pub mod pathtools;
 pub mod pen;

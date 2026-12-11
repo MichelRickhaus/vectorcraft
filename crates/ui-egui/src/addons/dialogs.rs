@@ -40,6 +40,22 @@ impl Spec {
     }
 }
 
+/// What a dialog adds to its [`Spec`]: its own buttons and what follows OK once the command has run.
+pub(crate) struct Extras {
+    /// Answers a press of the dialog's own button `action`.
+    pub act: fn(&mut HostedParamDialog, &str),
+    /// Runs after the command OK ran succeeded, with the dialog's values and the command's answer.
+    pub done: fn(&mut VectorcraftApp, &DialogFields, &Value),
+}
+
+/// The extras of the dialog of `command`, if it has any.
+fn extras(command: &str) -> Option<&'static Extras> {
+    match command {
+        super::pack_fill::COMMAND => Some(&super::pack_fill::EXTRAS),
+        _ => None,
+    }
+}
+
 /// The add-on dialog open now and the live preview it drives; one at a time, since a preview owns the document.
 #[derive(Default)]
 pub(crate) struct AddonDialogs {
@@ -171,7 +187,7 @@ pub(crate) fn open_with(
 
 /// The dialog the menu item of command `id` opens, with no params; `None` for another command.
 pub(crate) fn open_from_menu(app: &mut VectorcraftApp, id: &str) -> Option<Result<Value, String>> {
-    use super::{cleanup, color, document, pathtools, select, typetools};
+    use super::{cleanup, color, document, pack_fill, pathtools, select, typetools};
     let open: fn(&mut VectorcraftApp) -> Result<Value, String> = match id {
         cleanup::release::COMMAND => cleanup::release::open,
         document::FLOOD_FILL => document::open_flood_fill,
@@ -189,6 +205,7 @@ pub(crate) fn open_from_menu(app: &mut VectorcraftApp, id: &str) -> Option<Resul
         color::random_fill::COMMAND => color::random_fill::open,
         select::COMMAND => select::open,
         select::points_only::COMMAND => select::points_only::open,
+        pack_fill::COMMAND => pack_fill::open,
         _ => return super::arrange::open(app, id),
     };
     Some(open(app))
@@ -218,7 +235,15 @@ fn pump_commit(app: &mut VectorcraftApp) {
         app.addon_dialogs.preview = LivePreview::default();
         app.addon_dialogs.preview_error = None;
     }
-    let live = host.with(|h| h.get_mut_by_id::<HostedParamDialog>(id).map(|d| (d.is_previewing(), spec.params(app, d.fields()))));
+    let extras = extras(spec.command);
+    let live = host.with(|h| {
+        h.get_mut_by_id::<HostedParamDialog>(id).map(|d| {
+            if let (Some(action), Some(extras)) = (d.take_action(), extras) {
+                (extras.act)(d, &action);
+            }
+            (d.is_previewing(), spec.params(app, d.fields()))
+        })
+    });
     if missing_artboard {
         mem::take(&mut app.addon_dialogs.preview).cancel(app);
         app.status(tl!("The opening artboard was deleted. Reopen this dialog to continue."));
@@ -278,9 +303,15 @@ fn pump_commit(app: &mut VectorcraftApp) {
                         Err(error)
                     }
                 };
-                if let Err(error) = answer {
-                    app.status(error);
-                } else if spec.command == super::select::points_only::COMMAND {
+                match &answer {
+                    Err(error) => app.status(error.clone()),
+                    Ok(made) => {
+                        if let Some(extras) = extras {
+                            (extras.done)(app, &result.fields, made);
+                        }
+                    }
+                }
+                if answer.is_ok() && spec.command == super::select::points_only::COMMAND {
                     clear_preview_error(app);
                 }
             }

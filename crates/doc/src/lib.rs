@@ -59,6 +59,7 @@ pub mod node;
 pub mod objects_on_path;
 pub mod orient;
 pub mod overprint;
+pub mod pack_fill;
 pub mod pattern;
 pub mod perspective;
 mod pixels;

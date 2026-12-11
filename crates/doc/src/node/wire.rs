@@ -64,6 +64,7 @@ impl Serialize for Node {
             is_default(&e.clip_pieces),
             e.image_quad.is_none(),
             generated.is_none(),
+            e.pack_fill.is_none(),
         ];
         let mut st = s.serialize_struct("Node", skips.iter().filter(|s| !**s).count())?;
         let mut skip = skips.into_iter();
@@ -117,6 +118,7 @@ impl Serialize for Node {
         field!("clip_pieces", &e.clip_pieces);
         field!("image_quad", &e.image_quad);
         field!("generated", &generated.map(|g| crate::generated::Wire::of(g, self)));
+        field!("pack_fill", &e.pack_fill);
         st.end()
     }
 }
@@ -277,6 +279,8 @@ pub(super) struct NodeWire {
     /// Read as it is and checked against the node's kind and art ([`crate::generated`]).
     #[serde(default, deserialize_with = "present_value")]
     generated: Option<serde_json::Value>,
+    #[serde(default)]
+    pack_fill: Option<Box<crate::pack_fill::PackFillSpec>>,
 }
 
 /// A field's value as a file holds it, a null included: only an absent field is none.
@@ -511,6 +515,7 @@ impl From<NodeWire> for Node {
             clip_pieces: w.clip_pieces,
             image_quad,
             generated: w.generated.and_then(|g| crate::generated::read(g, &mut w.kind)),
+            pack_fill: w.pack_fill,
         };
         Node {
             id: w.id,

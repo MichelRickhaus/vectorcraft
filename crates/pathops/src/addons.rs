@@ -9,12 +9,14 @@
 //!   Parametric Shape Tool's re-editable shapes.
 //! - [`segment_reshape`]: bending a segment by dragging a point on it (shared by the tools that
 //!   reshape segments directly).
+//! - [`pack_fill`]: Fill Shape with Copies, where copies of art go inside a shape.
 //! - [`pen`]: the Smart Pen's straight and curved segments and its point edits.
 //! - [`stencil`]: Stencil Bridges, the strips cut out of art so that a stencil cut from it keeps
 //!   its islands attached.
 
 pub mod cleanup;
 pub mod keep_shape;
+pub mod pack_fill;
 pub mod pathtools;
 pub mod pen;
 pub mod segment_reshape;

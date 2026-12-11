@@ -106,6 +106,9 @@ pub struct NodeExtras {
     /// Generated art object: the generator plug-in and parameters its group's children were drawn
     /// with (`plugin.generate`); its ordinary group children hold its art ([`crate::generated`]).
     pub generated: Option<Box<crate::generated::GeneratedArt>>,
+    /// Live fill with copies: the settings its copies were made with; its first child is the
+    /// hidden group of the art they are copies of ([`crate::pack_fill`]).
+    pub pack_fill: Option<Box<crate::pack_fill::PackFillSpec>>,
 }
 
 /// No extras: what [`Node::extras`] gives for a node without any.
@@ -142,6 +145,7 @@ pub(super) static NO_EXTRAS: NodeExtras = NodeExtras {
     clip_pieces: false,
     image_quad: None,
     generated: None,
+    pack_fill: None,
 };
 
 /// A node's [`NodeExtras`], if it has any ([`Node::extras`]). Extras that are all unset equal
