@@ -401,7 +401,7 @@ fn gradient_stop_mode_converts_only_selected_stop_and_unlinks_tint_with_one_undo
             assert!(scene.popover().height() < full.y, "the pop-ups' Hide Options makes it compact");
             // Force the child to extend past its editor through the native menu's size token.
             // Default menu rows can all fit inside the editor depending on the theme's spacing.
-            let mut sizes = (*vectorcraft_ui_egui::theme::app_sizes()).clone();
+            let mut sizes = (*vectorcraft_ui_egui::theme::app_sizes(100.0)).clone();
             sizes.compact.insert("size.row.menu".into(), SizeValue::Number(44.0));
             sizes.comfortable.insert("size.row.menu".into(), SizeValue::Number(44.0));
             scene.sizes = Some(Arc::new(sizes));

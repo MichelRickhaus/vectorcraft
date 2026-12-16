@@ -5,6 +5,11 @@ use craft::ui::primitives::Glyph;
 use craft::ui::style::UiTokens;
 use egui::{Painter, Pos2, Rect, Shape, Stroke, vec2};
 
+/// The glyphs' line: 1.2 pt at Regular, following Preferences › User Interface › Icon Weight.
+fn line(tokens: &UiTokens) -> f32 {
+    1.2 * crate::theme::icon_line_share(tokens.stroke.icon)
+}
+
 /// A portrait or landscape sheet with a folded corner. The selected look is the button's own.
 #[derive(MemoProps)]
 pub struct PageGlyph {
@@ -13,11 +18,11 @@ pub struct PageGlyph {
 }
 
 impl Glyph for PageGlyph {
-    fn paint(&self, painter: &Painter, _tokens: &UiTokens, rect: Rect, color: egui::Color32, _mirrored: bool) {
+    fn paint(&self, painter: &Painter, tokens: &UiTokens, rect: Rect, color: egui::Color32, _mirrored: bool) {
         let size = if self.landscape { vec2(16.0, 12.0) } else { vec2(12.0, 16.0) };
         let page = Rect::from_center_size(rect.center(), size);
         let fold = 4.0;
-        let stroke = Stroke::new(1.2, color);
+        let stroke = Stroke::new(line(tokens), color);
         let outline =
             vec![page.left_top(), page.right_top() - vec2(fold, 0.0), page.right_top() + vec2(0.0, fold), page.right_bottom(), page.left_bottom()];
         painter.add(Shape::closed_line(outline, stroke));
@@ -35,7 +40,7 @@ pub struct LayoutGlyph {
 }
 
 impl Glyph for LayoutGlyph {
-    fn paint(&self, painter: &Painter, _tokens: &UiTokens, rect: Rect, color: egui::Color32, _mirrored: bool) {
+    fn paint(&self, painter: &Painter, tokens: &UiTokens, rect: Rect, color: egui::Color32, _mirrored: bool) {
         let tiles = self.tiles;
         // Cells at most half the room a side: a row's artboards stand tall, a column's lie flat.
         let room = rect.width().min(rect.height()) * 20.0 / 26.0;
@@ -53,8 +58,35 @@ impl Glyph for LayoutGlyph {
             let side = dir.rot90() * 2.5;
             let head = vec![to + dir * 1.5, to - dir * 2.5 + side, to - dir * 2.5 - side];
             painter.circle_filled(first, 1.6, color);
-            painter.add(Shape::line(path, Stroke::new(1.2, color)));
+            painter.add(Shape::line(path, Stroke::new(line(tokens), color)));
             painter.add(Shape::convex_polygon(head, color, Stroke::NONE));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line;
+    use crate::theme::app_sizes;
+    use craft::ui::runtime::env::{Env, RootEnv};
+    use craft::ui::testing::Fixture;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[test]
+    fn page_and_layout_glyphs_follow_icon_weight() {
+        let drawn = |weight: f64| {
+            let seen = Rc::new(Cell::new(None));
+            let seen_in = Rc::clone(&seen);
+            let mut fixture = Fixture::new(move |ui| seen_in.set(Some(line(&Env::of(ui).tokens))));
+            let mut root = RootEnv::new();
+            root.sizes = app_sizes(weight);
+            fixture.root(root);
+            fixture.frame(vec![]);
+            seen.get().expect("the fixture drew a frame")
+        };
+        let (regular, bold) = (drawn(100.0), drawn(130.0));
+        assert!((regular - 1.2).abs() < 1e-4, "Regular keeps the glyphs' own line: {regular}");
+        assert!((bold - 1.3 * 1.2).abs() < 1e-3, "Bold draws 130 %: {bold}");
     }
 }
