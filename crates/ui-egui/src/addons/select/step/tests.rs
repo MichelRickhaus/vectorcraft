@@ -158,7 +158,7 @@ fn a_changed_group_ends_the_stepping() {
     app.run("object.group", json!({})).unwrap();
     let group = selected(&app)[0];
     one_at_a_time(&mut app, square, group, "randomOnce");
-    assert_eq!(app.ui.status, "Match 1 of 2");
+    assert_eq!(app.ui.status, "Match 1 of 3");
     let first = selected(&app);
     app.run("select.set", json!({"ids": [tri]})).unwrap();
     app.run("edit.clear", json!({})).unwrap();
@@ -229,4 +229,45 @@ fn a_revert_drops_the_list_next_match_follows() {
     assert_eq!(selected(&app), vec![a], "a new list from the selection steps again");
     host::open_item(&mut app, "Selection Tools", "Next Match");
     assert_eq!(selected(&app), vec![b]);
+}
+
+/// Review: with each group member used once, One Match at a Time still steps through every match,
+/// not only the first ones the members would reach replacing them all at once: a match skipped
+/// leaves its member for a later one.
+#[test]
+fn one_member_at_a_time_steps_through_every_match() {
+    let (mut app, [a, b, c]) = app();
+    let square = sample(&mut app);
+    let dot = app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap();
+    let tri = app.run("shape.polygon", json!({"cx": 30, "cy": 252, "radius": 3, "sides": 3})).unwrap()["id"].as_u64().unwrap();
+    app.run("select.set", json!({"ids": [dot, tri]})).unwrap();
+    app.run("object.group", json!({})).unwrap();
+    let group = selected(&app)[0];
+    one_at_a_time(&mut app, square, group, "randomOnce");
+    assert_eq!(app.ui.status, "Match 1 of 3");
+    let mut seen = selected(&app);
+    for _ in 0..2 {
+        host::open_item(&mut app, "Selection Tools", "Next Match");
+        seen.extend(selected(&app));
+    }
+    seen.sort();
+    assert_eq!(seen, vec![a, b, c], "Next Match reaches every match");
+}
+
+/// Review: when no match left can be selected after Replace This Match (here they were locked),
+/// the replacement stays done and the stepping ends, saying why.
+#[test]
+fn replace_this_match_ends_when_no_match_left_can_be_selected() {
+    let (mut app, [a, b, c]) = app();
+    let square = sample(&mut app);
+    let art = NodeId(app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap());
+    one_at_a_time(&mut app, square, art, "whole");
+    assert_eq!(selected(&app), vec![a]);
+    app.run("select.set", json!({"ids": [b.0, c.0]})).unwrap();
+    app.run("object.lock", json!({})).unwrap();
+    app.run("select.set", json!({"ids": [a.0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert!(app.session.doc().unwrap().doc.node(a).is_none(), "a is replaced");
+    assert_eq!(app.ui.status, "No match left can be selected.");
+    assert!(!super::can_replace(&app));
 }

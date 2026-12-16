@@ -22144,6 +22144,10 @@ left as it was.
 {"name":"run_command","arguments":{"command":"addon.select.byArtboards","params":{"artboards":[2,6,11],"relation":"inside"}}}
 ```
 
+The dialog lists every artboard with its number, name and size in the document's units. Search filters the list by
+name; a click chooses one artboard, Shift-click adds a range and Cmd/Ctrl-click toggles one, and Select All / None act
+on the rows shown (rows hidden by the search stay chosen). It opens with the active artboard chosen and Overlapping.
+
 `addon.select.byShape {sample?, within?, scaling?, rotation?, reversal?, mirror?, tolerance?, sameFill?, sameStroke?, mode?}` (Select Matching
 Shapes…) selects the paths that draw the same outline as a sample path (`sample`, or the one path selected), wherever
 they are. Only the outline counts: a copy redrawn with other anchors or starting at another point matches, and open
@@ -22158,7 +22162,8 @@ compound path (its members' pieces together). Such a shape matches a path or com
 64, as many of them closed, when one move, turn, size and mirror, as the options allow, lays every piece of the sample
 over a piece of its own. A compound path is found as a whole, not its members one by one. Paths inside groups are
 found; guides are not, and hidden and locked ones are left out as Select All leaves them out. `skipped` counts the paths
-and compound paths not compared: more than 64 pieces, or a piece without length. Only the selection changes, not the document. It returns `count` (the matches, the sample among them),
+and compound paths not compared: more than 64 pieces, or a piece without length. Only the selection changes, not the document. It returns `count` (the matches; the sample counts only when it is within the search scope, so a sample outside
+the selection searched with `within: "selection"` is not among them),
 `selected`, `sample` and `skipped`.
 
 ```json
@@ -22169,7 +22174,7 @@ and compound paths not compared: more than 64 pieces, or a piece without length.
 pick?, seed?, keepPaint?, keepTransparency?, scale?, angle?, placeAt?, only?, findOnly?, scaleStrokes?}` (Replace Matching Shapes…) puts a copy of the replacement art on each other path that draws the sample's
 shape, found as `addon.select.byShape` finds them (same options). Each copy is laid over its path as the sample is laid
 over that path: moved, and turned, scaled or mirrored as the options allow, so art drawn on the sample lands the same
-way on every match. With neither id given, the two selected objects are the sample (the lower, a path or a compound path) and
+way on every match. The replacement may not be a ruler guide or a layer. With neither id given, the two selected objects are the sample (the lower, a path or a compound path) and
 the replacement (the upper). Each copy takes its path's place in the stacking order; `keep` (off) keeps the paths
 found under their copies. `pick` (default `whole`: the replacement as it is) puts one member of a replacement group on
 each path instead, moved so its centre is where the group's centre was: `inOrder` uses the members in turn from the top
@@ -22218,7 +22223,7 @@ across the line halving the two directions, as before. `findOnly`
 selects the paths the same plan puts copies on. With `randomOnce`, once every member has been used (from `pickFrom`),
 nothing changes and the result has `count` 0 and the selection stays, as long as the paths found have points to put
 copies on (with none, it is the same error as without `pickFrom`). The desktop's Replace This Match then stops and
-says that every group member is used, leaving the matches left as they are. `pickFrom` (whole number, default 0) makes the first copy take the
+says that every group member is used, leaving the matches left as they are. `pickFrom` (whole number, 0 to 1,000,000, default 0) makes the first copy take the
 member pick that position would take, and the result's `pickNext` is the position after the last copy that took a member
 (`pickFrom` again when none did: with `pick` `whole`, or with `randomOnce` once every member is used): Replace This
 Match passes it on, so one match at a time takes the members as replacing them all at once does. `corners` and
@@ -22228,10 +22233,13 @@ passes them.
 `addon.select.replaceByShape` takes `only` (object ids: replace only the paths found among them; the others stay as
 they are; with none of them found it is an error) and `findOnly` (true: change nothing and select the paths that would
 get copies, which `ids` lists). Replace Matching Shapes… has a Replace choice: Every Match, or One Match at a Time,
-which previews the matches as the selection; its OK selects the first match and keeps the dialog's settings for
+which previews the matches as the selection; its OK steps through every match with a point to put a copy on (one
+member a time, also those past the last member the preview reached, as a skipped match leaves its member for a later
+one), selects the first and keeps the dialog's settings for
 Replace This Match (`addon.select.replaceMatch`, a UI command in Object › Plug-ins › Selection Tools, remote mode
 only). That replaces the match selected with `only: [it]`, as one undo step, and selects the next match as Next Match
-does; Next Match skips one. After the last match the stepping ends and the status bar says "Every match is replaced."
+does; Next Match skips one. After the last match the stepping ends and the status bar says "Every match is replaced." When no match left
+can be selected after a replacement (hidden or locked since), the replacement stays and the stepping ends, saying so.
 
 `addon.select.find {within?, kind?, closed?, anchors?, length?, width?, height?, opacity?, blend?, name?, effects?, clipped?, mode?}`
 (Find Objects…) selects the objects that meet every criterion given, among those Select All takes and the objects
@@ -22257,8 +22265,8 @@ Shape searches are kept in the preferences, across launches and through Reset Pr
 other than `sample` and `layer`, or for `replace` `addon.select.replaceByShape`'s other than `sample`, `replacement`,
 `only`, `layer`, `pickFrom`, `scaleStrokes`, `corners` and `patterns` (`findOnly` included). Each is checked as those commands check it. With `name` (1 to 64 characters after trimming)
 the search is saved under that name, replacing one of that name, and at most 20 are kept. Without a name, the
-settings become that kind's last ones. `addon.select.deleteShapeSearch {name}` deletes one. Plug-ins may list the
-searches but not save or delete them. In the desktop app, Select and Replace Matching Shapes open on their last
+settings become that kind's last ones. `addon.select.deleteShapeSearch {name}` deletes one. Plug-ins may not list,
+save or delete them: they are kept with the preferences, not with a drawing. In the desktop app, Select and Replace Matching Shapes open on their last
 settings and save them on OK. Their Save Settings As field also saves them under the name typed. Object › Plug-ins ›
 Selection Tools › Saved Shape Searches lists the saved searches (UI commands `addon.select.savedSearch1`…`20`): one
 opens its dialog on its settings, with the selection as that dialog needs it. Its Delete Saved Shape Search submenu
@@ -22270,7 +22278,7 @@ opens its dialog on its settings, with the selection as that dialog needs it. It
 
 `addon.select.randomPart {percent?, seed?}` (Select a Random Part) keeps a random part of the selected objects and
 deselects the rest: `percent` (1 to 100, default 50) of them, rounded to the nearest whole number of objects and at
-least one. `seed` (a whole number, default 0) picks which part: the same seed and selection keep the same objects, and
+least one. `seed` (a whole number, default 0) picks which part: the same seed and the same objects, selected in the same order, keep the same objects, and
 another seed keeps another part. Anchor points and segments selected on the objects kept stay selected. Only the
 selection changes; with nothing selected it is an error. It returns `kept` and `of` (how many objects were selected).
 Select a Random Part… in Object › Plug-ins › Selection Tools opens a dialog with Percent to Keep and Seed that previews
@@ -22280,10 +22288,6 @@ part of the matches, which Edit › Clear deletes and Object › Hide hides (Obj
 ```json
 {"name":"run_command","arguments":{"command":"addon.select.randomPart","params":{"percent":30,"seed":4}}}
 ```
-
-The dialog lists every artboard with its number, name and size in the document's units. Search filters the list by
-name; a click chooses one artboard, Shift-click adds a range and Cmd/Ctrl-click toggles one, and Select All / None act
-on the rows shown (rows hidden by the search stay chosen). It opens with the active artboard chosen and Overlapping.
 
 `addon.select.byLinkStatus {status, ids?, add?, zoom?}` (Select Linked / Embedded / Missing / Modified and Select by
 Link Status…, #5526) selects the image objects and placed documents whose link has a status, as `links.list` reports

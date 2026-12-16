@@ -116,3 +116,11 @@ fn every_saved_search_shows_in_the_menus() {
     assert_eq!(shown(&app, &["Saved Shape Searches"]).len(), 20);
     assert_eq!(shown(&app, &["Saved Shape Searches", "Delete Saved Shape Search"]).len(), 20);
 }
+
+/// Review: an id ending in 0 stands for no slot (slots count from 1), without a panic.
+#[test]
+fn slot_zero_is_no_slot() {
+    assert_eq!(super::slot("addon.select.savedSearch0"), None);
+    assert_eq!(super::slot("addon.select.deleteSavedSearch0"), None);
+    assert_eq!(super::slot("addon.select.savedSearch1"), Some((0, false)));
+}

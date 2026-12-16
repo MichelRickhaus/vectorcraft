@@ -70,7 +70,7 @@ pub(crate) fn slot(id: &str) -> Option<(usize, bool)> {
         None => (id.strip_prefix("addon.select.savedSearch")?, false),
     };
     let n: usize = n.parse().ok()?;
-    (1..=OPEN_IDS.len()).contains(&n).then_some((n - 1, delete))
+    (1..=OPEN_IDS.len()).contains(&n).then(|| (n - 1, delete))
 }
 
 /// The name of the search slot `id` stands for, if there is one.

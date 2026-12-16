@@ -269,6 +269,18 @@ pub(crate) fn committed(app: &mut VectorcraftApp, command: &str, fields: &Dialog
         if let Some(p) = replace.as_object_mut() {
             p.remove("findOnly");
         }
+        // The preview selected the paths that replacing them all at once would reach. One member a
+        // time, each match is a candidate until the members are used, so step through every path
+        // with a point to put a copy on.
+        if replace["pick"].as_str().is_some_and(|p| p != "whole") {
+            let mut every = replace.clone();
+            every["pick"] = json!("whole");
+            every["findOnly"] = json!(true);
+            if let Err(error) = app.run(REPLACE, every) {
+                app.status(error);
+                return;
+            }
+        }
         if let Err(error) = super::step::start(app, replace) {
             app.status(error);
         }

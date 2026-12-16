@@ -1479,3 +1479,58 @@ fn random_once_past_the_last_member_changes_nothing() {
     assert_eq!((r["count"].clone(), r["pickNext"].clone()), (json!(0), json!(2)), "{r}");
     assert!(s.doc().unwrap().doc.node(other).is_some());
 }
+
+/// Review: a sublayer can be the search layer, as the dialogs pass the current layer (selecting a
+/// path in a sublayer makes it current); an object that is not a layer still cannot.
+#[test]
+fn a_sublayer_can_be_the_search_layer() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let top = s.doc().unwrap().doc.layers[0].id;
+    let a = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let sub = s.execute("layer.newSublayer", &json!({"parent": top.0})).unwrap()["id"].as_u64().unwrap();
+    for (c, p) in [
+        ("addon.select.find", json!({"within": "layer", "layer": sub})),
+        ("addon.select.byShape", json!({"sample": a.0, "within": "layer", "layer": sub})),
+    ] {
+        let r = s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"));
+        assert_eq!(r["count"], json!(0), "{c}: nothing is in the sublayer");
+    }
+    assert!(s.execute("addon.select.find", &json!({"within": "layer", "layer": a.0})).is_err());
+}
+
+/// Review: a ruler guide is not art to put in place of the matches.
+#[test]
+fn a_ruler_guide_is_no_replacement() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let other = rect(&mut s, 100.0, 10.0, 20.0, 20.0);
+    s.execute("guide.add", &json!({"pos": 200})).unwrap();
+    let guide = s.execute("guide.list", &json!({})).unwrap()[0]["id"].as_u64().unwrap();
+    assert!(s.execute("addon.select.replaceByShape", &json!({"sample": sample.0, "replacement": guide})).is_err());
+    assert!(s.doc().unwrap().doc.node(other).is_some(), "the match stays");
+}
+
+/// Review: a random pick goes on only from a position it can reach; one past the most is an error,
+/// not a result for another position.
+#[test]
+fn pick_from_past_the_most_is_an_error() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
+    let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    rect(&mut s, 100.0, 10.0, 20.0, 20.0);
+    let a = s.execute("shape.ellipse", &json!({"x": 10, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    let b = s.execute("shape.ellipse", &json!({"x": 30, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    s.execute("select.set", &json!({"ids": [a, b]})).unwrap();
+    s.execute("object.group", &json!({})).unwrap();
+    let group = s.doc().unwrap().selection.objects[0];
+    let run = |s: &mut Session, from: u64| {
+        s.execute(
+            "addon.select.replaceByShape",
+            &json!({"sample": sample.0, "replacement": group.0, "pick": "random", "pickFrom": from, "findOnly": true}),
+        )
+    };
+    assert!(run(&mut s, super::MAX_PICK_FROM as u64).is_ok());
+    assert!(run(&mut s, super::MAX_PICK_FROM as u64 + 1).is_err());
+}

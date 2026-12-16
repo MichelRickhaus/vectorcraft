@@ -163,9 +163,20 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     let n = k.ids.len();
     let i = i % n;
     let rotated: Vec<NodeId> = k.ids[i..].iter().chain(&k.ids[..i]).copied().collect();
-    let r = app.run("addon.select.step", json!({ "ids": rotated.iter().map(|i| i.0).collect::<Vec<_>>(), "direction": "next" }))?;
-    show(app, k, &r, i + 1, n);
-    Ok(r)
+    // The replacement is done: with no match left to select (hidden or locked since), the stepping ends.
+    match app.run("addon.select.step", json!({ "ids": rotated.iter().map(|i| i.0).collect::<Vec<_>>(), "direction": "next" })) {
+        Ok(next) => {
+            show(app, k, &next, i + 1, n);
+            Ok(next)
+        }
+        Err(_) => {
+            if let Some(ctx) = app.ui_ctx.clone() {
+                ctx.data_mut(|d| d.remove::<Stepping>(key()));
+            }
+            app.status(tl!("No match left can be selected."));
+            Ok(r)
+        }
+    }
 }
 
 /// Whether object `id` is still in the active document.
