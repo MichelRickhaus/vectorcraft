@@ -233,6 +233,21 @@ pub fn icon_weight(prefs: &Prefs) -> f64 {
     }
 }
 
+/// The app's own icon line (Regular): `stroke.icon` in `sizes`, else the framework's.
+fn regular_icon_line(sizes: &AppSizes) -> f64 {
+    match sizes.all.get("stroke.icon") {
+        Some(SizeValue::Number(n)) => f64::from(*n),
+        None => FRAMEWORK_ICON_LINE,
+    }
+}
+
+/// The share of Regular that the icon line `line` (the tokens' `stroke.icon`) is: a glyph drawn in code with a
+/// line of its own scales it by this to follow Icon Weight.
+pub fn icon_line_share(line: f32) -> f32 {
+    static REGULAR: LazyLock<f64> = LazyLock::new(|| regular_icon_line(&AppSizes::parse_or_default(SIZES)));
+    if *REGULAR > 0.0 { (f64::from(line) / *REGULAR) as f32 } else { 1.0 }
+}
+
 /// The app's sizes ([`SIZES`]) with icons drawn at `weight` percent of Regular, as one shared value per weight: the
 /// token cache tells a change of sizes by its pointer, so a new value each frame would resolve the tokens again each
 /// frame.
@@ -254,10 +269,7 @@ pub fn app_sizes(weight: f64) -> Arc<AppSizes> {
     }
     let mut sizes = (**SHARED).clone();
     // Regular is the app's own icon line, so the percentages scale what the app draws at 100 %.
-    let regular = match sizes.all.get("stroke.icon") {
-        Some(SizeValue::Number(n)) => f64::from(*n),
-        None => FRAMEWORK_ICON_LINE,
-    };
+    let regular = regular_icon_line(&sizes);
     let line = (regular * weight / 100.0).clamp(*ICON_LINE.start(), *ICON_LINE.end());
     sizes.all.insert("stroke.icon".into(), SizeValue::Number(line as f32));
     let sizes = Arc::new(sizes);
