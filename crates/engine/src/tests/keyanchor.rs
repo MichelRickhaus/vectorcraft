@@ -1087,6 +1087,43 @@ fn extending_either_end_keeps_the_key_anchor_on_its_point() {
     }
 }
 
+/// An extend that changes other ends with it: the key anchor on one of them follows its point, on
+/// another path or on another subpath of the dragged one, and goes when a shortening cuts it off.
+#[test]
+fn extending_other_ends_keeps_the_key_anchor_on_its_point() {
+    for (end, index) in [("end", 1), ("start", 2)] {
+        let mut s = session();
+        let a = path(&mut s, "M0 0 L50 0 L100 0");
+        let b = keyed(&mut s, "M0 100 L50 100 L100 100", json!([[0, 0], [0, 1]]), [0, 1]);
+        let also = json!([{"id": b.0, "end": end}]);
+        s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 50, "also": also})).unwrap();
+        assert!(pts(&s, b).len() > 3, "{end}");
+        assert_eq!((key_anchor(&s), key_at(&s)), (Some((b, (0, index))), Some((50.0, 100.0))), "{end}");
+    }
+    // The key on the second subpath of the dragged path, its start extended with the first's end.
+    let mut s = session();
+    let id = keyed(&mut s, "M0 0 L50 0 L100 0 M0 100 L50 100 L100 100", json!([[1, 0], [1, 1]]), [1, 1]);
+    let also = json!([{"id": id.0, "subpath": 1, "end": "start"}]);
+    s.execute("addon.pathtools.extend", &json!({"id": id.0, "subpath": 0, "end": "end", "length": 50, "also": also})).unwrap();
+    assert_eq!((key_anchor(&s), key_at(&s)), (Some((id, (1, 2))), Some((50.0, 100.0))));
+}
+
+#[test]
+fn shortening_another_end_past_the_key_anchor_clears_it() {
+    let mut s = session();
+    let a = path(&mut s, "M0 0 L50 0 L100 0");
+    let b = keyed(&mut s, "M0 100 L50 100 L100 100", json!([[0, 0], [0, 1]]), [0, 1]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -60, "also": [{"id": b.0, "end": "end"}]})).unwrap();
+    assert_eq!(r["changed"], 2);
+    assert_eq!(key_anchor(&s), None, "(50, 100) is gone; the key was at {:?}", key_at(&s));
+    // A shortening that stops short of it keeps it where it was.
+    let mut s = session();
+    let a = path(&mut s, "M0 0 L50 0 L100 0");
+    let b = keyed(&mut s, "M0 100 L50 100 L100 100", json!([[0, 0], [0, 1]]), [0, 1]);
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end"}]})).unwrap();
+    assert_eq!((key_anchor(&s), key_at(&s)), (Some((b, (0, 1))), Some((50.0, 100.0))));
+}
+
 #[test]
 fn sliding_the_key_anchor_keeps_it_at_the_same_index() {
     let mut s = session();
