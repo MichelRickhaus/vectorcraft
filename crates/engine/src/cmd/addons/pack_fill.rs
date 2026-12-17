@@ -17,10 +17,10 @@ use serde_json::{Value, json};
 use vectorcraft_doc::pack_fill::{PIECES, PackFillSpec};
 use vectorcraft_doc::{Document, Node, NodeId, NodeKind, SymbolBoxes};
 
-use super::super::edit::selected_roots;
+use super::super::edit::{outermost, selected_roots};
 use super::super::object::{as_clipping_path, choice, keep_pixel_aligned, scaling_options, transform_patterns};
 use super::super::typecmd::refresh_bounds_of;
-use super::super::{CommandSpec, bad, cmd, has_selection, number_or, switch_or};
+use super::super::{CommandSpec, bad, checked_ids_param, cmd, has_doc, has_selection, number_or, switch_or};
 use crate::{Result, Session};
 
 /// The command ids.
@@ -32,7 +32,7 @@ pub const EXPAND: &str = "addon.packFill.expand";
 /// The settings, as `addon.packFill.make` takes them (the shape to fill aside).
 macro_rules! settings {
     () => {
-        "seed?: whole number ≥ 0 (0; the same seed and settings give the same fill), copies?: 1..9999 (copies of each piece of art; default: each piece once), method?: \"centers\" (default: copies placed by their centres, so they may touch, overlap or reach past the edge) | \"outlines\" (each copy wholly inside the shape and clear of the others, by its outline's convex hull; those that find no room are left out), evenness?: 1..10 (7; 1: as drawn at random, 10: gaps as even as they get), scale?: % 0.1..10000 (100; every copy), varySize?: 1..10 (1, off; each copy between 1/varySize and varySize times), varyRotation?: 0..180 degrees (0, off; each copy turned up to this far either way), rotationStep?: 0..360 degrees (0: any angle; turns rounded to multiples of it), opacity?: [min, max] % 0..100 | null (default: the art's own; each copy's opacity drawn from the range), clip?: false (the copies clipped by the shape), scaleStrokes?: the Scale Strokes & Effects preference, corners?: the Scale Corners preference, patterns?: the Transform Pattern Tiles preference (these two are not kept with the fill)"
+        "seed?: whole number ≥ 0 (0; the same seed and settings give the same fill), copies?: 1..9999 (copies of each piece of art; default: each piece once), method?: \"centers\" (default: copies placed by their centres, so they may touch, overlap or reach past the edge) | \"outlines\" (each copy wholly inside the shape and clear of the others, by its outline's convex hull; those that find no room are left out), evenness?: whole number 1..10 (7; 1: as drawn at random, 10: gaps as even as they get), scale?: % 0.1..10000 (100; every copy), varySize?: 1..10 (1, off; each copy between 1/varySize and varySize times), varyRotation?: 0..180 degrees (0, off; each copy turned up to this far either way), rotationStep?: 0..360 degrees (0: any angle; turns rounded to multiples of it), opacity?: [min, max] % 0..100 | null (default: the art's own; each copy's opacity drawn from the range), clip?: false (the copies clipped by the shape), scaleStrokes?: the Scale Strokes & Effects preference, corners?: the Scale Corners preference, patterns?: the Transform Pattern Tiles preference (these two are not kept with the fill: a change uses the preference unless given)"
     };
 }
 /// The most copies in one fill.
@@ -55,18 +55,19 @@ pub fn specs() -> Vec<CommandSpec> {
         },
         CommandSpec {
             params: concat!(
-                "{id?: the live fill (default: the selected one), ",
+                "{id?: the live fill (unlocked and visible; default: the selected one), ",
                 settings!(),
                 "} make a live fill's copies again with these settings in place of the ones it has (those not given stay; `opacity: null` gives the art's own back), from its pieces and shape as they are now. One undo step → {id, placed, asked}"
             ),
-            ..cmd!("addon.packFill.edit", "Change Fill with Copies", [], None, "", has_fill, edit)
+            // Enabled with a document open: `id` may name a fill that isn't selected; the fill is checked as it runs.
+            ..cmd!("addon.packFill.edit", "Change Fill with Copies", [], None, "", has_doc, edit)
         },
         cmd!(
             "addon.packFill.release",
             "Release Fill with Copies",
             ["Object", "Plug-ins", "Arrange Tools"],
             None,
-            "{id?: the live fill (default: each selected one)} the copies go; the shape and the pieces become ordinary objects again in the fill's place, selected. One undo step → {ids}",
+            "{ids?: [id…] (the live fills, each unlocked and visible; default: each selected one)} the copies go; the shape and the pieces become ordinary objects again in the fill's place, selected. A fill among the pieces of another one given goes with that one and stays live. One undo step → {ids}",
             has_fill,
             release
         ),
@@ -75,17 +76,30 @@ pub fn specs() -> Vec<CommandSpec> {
             "Expand Fill with Copies",
             ["Object", "Plug-ins", "Arrange Tools"],
             None,
-            "{id?: the live fill (default: each selected one)} the fill becomes an ordinary group of the shape and the copies: its hidden pieces and its settings go. One undo step → {ids}",
+            "{ids?: [id…] (the live fills, each unlocked and visible; default: each selected one)} the fill becomes an ordinary group of the shape and the copies: its hidden pieces and its settings go. A fill among the pieces of another one given goes with that one, removed with its hidden pieces. One undo step → {ids}",
             has_fill,
             expand
         ),
     ]
 }
 
-/// The selected live fills.
+/// The selected live fills that can be edited (unlocked and visible).
 fn selected_fills(s: &Session) -> Vec<NodeId> {
     let Some(st) = s.active() else { return vec![] };
-    st.selection.objects.iter().copied().filter(|id| st.doc.node(*id).is_some_and(|n| n.pack_fill().is_some())).collect()
+    let editable = st.doc.editable();
+    st.selection.objects.iter().copied().filter(|id| editable(*id) && st.doc.node(*id).is_some_and(|n| n.pack_fill().is_some())).collect()
+}
+
+/// `id` is a live fill that can be edited, or the error saying why not.
+fn editable_fill(s: &Session, id: NodeId, c: &str) -> Result<()> {
+    let d = &s.doc()?.doc;
+    if d.node(id).is_none_or(|n| n.pack_fill().is_none()) {
+        return Err(bad(c, format!("object {} is not a fill made with Fill Shape with Copies", id.0)));
+    }
+    if !d.is_editable(id) {
+        return Err(bad(c, format!("the fill {} is locked or hidden", id.0)));
+    }
+    Ok(())
 }
 
 /// Two or more objects are selected (a shape and art to fill it with), or one live fill (to change it).
@@ -339,9 +353,11 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
 /// What scales with the copies of `pieces` besides their geometry, with `set` and `p`'s `corners`
 /// and `patterns` (each, else its preference). Noted in the journal by the names `p` takes, so a
 /// replay scales the copies alike whatever the preferences are then.
-fn copy_scaling(s: &mut Session, set: &Settings, p: &Value, pieces: &[NodeId]) -> Result<vectorcraft_doc::Scaling> {
+fn copy_scaling(s: &mut Session, set: &Settings, p: &Value, pieces: &[NodeId], c: &str) -> Result<vectorcraft_doc::Scaling> {
     s.note_journal("scaleStrokes", json!(set.strokes));
-    let q = json!({ "strokes": set.strokes, "corners": p.get("corners"), "patterns": p.get("patterns") });
+    let corners = switch_or(p, "corners", s.prefs.scale_corners, c)?;
+    let patterns = switch_or(p, "patterns", s.prefs.transform_pattern_tiles, c)?;
+    let q = json!({ "strokes": set.strokes, "corners": corners, "patterns": patterns });
     let mut sc = scaling_options(s, &q);
     s.note_journal("corners", json!(!sc.keep_corners));
     sc.patterns = transform_patterns(s, &q, pieces)?;
@@ -382,7 +398,7 @@ fn make(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "select the art to fill the shape with too"));
     }
     let set = settings(s, p, None, C)?;
-    let sc = copy_scaling(s, &set, p, &pieces)?;
+    let sc = copy_scaling(s, &set, p, &pieces, C)?;
     let mut placed = 0;
     let mut asked = 0;
     let id = s.edit("Fill Shape with Copies", |d, sel| {
@@ -419,27 +435,24 @@ fn target(s: &Session, p: &Value, c: &str) -> Result<NodeId> {
             _ => return Err(bad(c, "select one fill made with Fill Shape with Copies")),
         },
     };
-    s.doc()?
-        .doc
-        .node(id)
-        .filter(|n| n.pack_fill().is_some())
-        .ok_or_else(|| bad(c, format!("object {} is not a fill made with Fill Shape with Copies", id.0)))?;
+    editable_fill(s, id, c)?;
     Ok(id)
 }
 
-/// The live fills `p.id` names (one), or the selected ones.
+/// The live fills `p.ids` names, or the selected ones; each must be editable. A fill inside
+/// another one listed (among its pieces) goes with that one.
 fn targets(s: &Session, p: &Value, c: &str) -> Result<Vec<NodeId>> {
-    if p.get("id").is_some_and(|v| !v.is_null()) {
-        return Ok(vec![target(s, p, c)?]);
-    }
-    let ids = selected_fills(s);
+    let ids = match p.get("ids").filter(|v| !v.is_null()) {
+        Some(_) => checked_ids_param(s, p, "ids", c)?,
+        None => selected_fills(s),
+    };
     if ids.is_empty() {
         return Err(bad(c, "select a fill made with Fill Shape with Copies"));
     }
-    // A fill inside another selected one (among its pieces) goes with that one.
-    let paths = s.doc()?.doc.index_paths(ids.iter().copied());
-    let inside = |id: &NodeId| paths.get(id).is_some_and(|p| paths.values().any(|q| q.len() < p.len() && p.starts_with(q)));
-    Ok(ids.iter().copied().filter(|id| !inside(id)).collect())
+    for id in &ids {
+        editable_fill(s, *id, c)?;
+    }
+    Ok(outermost(&s.doc()?.doc, ids))
 }
 
 /// A live fill's pieces and shape.
@@ -462,7 +475,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "the fill has no pieces left to copy"));
     }
     let piece_ids: Vec<NodeId> = pieces.iter().map(|n| n.id).collect();
-    let sc = copy_scaling(s, &set, p, &piece_ids)?;
+    let sc = copy_scaling(s, &set, p, &piece_ids, C)?;
     let mut placed = 0;
     let mut asked = 0;
     s.edit("Change Fill with Copies", |d, sel| {

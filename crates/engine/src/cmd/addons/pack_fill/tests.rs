@@ -428,3 +428,49 @@ fn a_fill_replays_with_the_scale_corners_value_it_was_made_with() {
         assert!((radius(&r) - want).abs() < 1e-9, "made with {made_with}, replayed with {replayed_with}: radius {}", radius(&r));
     }
 }
+
+/// Two fills side by side, the second one selected: → (session, first, second).
+fn two_fills() -> (Session, NodeId, NodeId) {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    let mut fill = |x: f64| {
+        let shape = id(&s.execute("shape.rectangle", &json!({"x": x, "y": 0, "width": 100, "height": 100})).unwrap());
+        let piece = id(&s.execute("shape.ellipse", &json!({"x": x, "y": 200, "width": 10, "height": 10})).unwrap());
+        s.execute("select.set", &json!({"ids": [shape.0, piece.0]})).unwrap();
+        id(&s.execute("addon.packFill.make", &json!({"container": shape.0, "copies": 3})).unwrap())
+    };
+    let (a, b) = (fill(0.0), fill(300.0));
+    (s, a, b)
+}
+
+/// A locked fill is not changed, released or expanded when named, whatever is selected; the
+/// state is as it was. A fill that can be edited is, when named with nothing selected.
+#[test]
+fn a_locked_fill_is_left_alone_and_a_named_fill_needs_no_selection() {
+    let (mut s, a, b) = two_fills();
+    s.execute("select.set", &json!({"ids": [a.0]})).unwrap();
+    s.execute("object.lock", &json!({})).unwrap();
+    s.execute("select.set", &json!({"ids": [b.0]})).unwrap();
+    let before = s.doc().unwrap().doc.node(a).unwrap().clone();
+    assert!(s.execute("addon.packFill.edit", &json!({"id": a.0, "copies": 5})).is_err());
+    assert!(s.execute("addon.packFill.release", &json!({"ids": [a.0]})).is_err());
+    assert!(s.execute("addon.packFill.expand", &json!({"ids": [a.0]})).is_err());
+    assert_eq!(s.doc().unwrap().doc.node(a), Some(&before), "the locked fill is as it was");
+    s.execute("select.set", &json!({"ids": []})).unwrap();
+    s.execute("addon.packFill.edit", &json!({"id": b.0, "copies": 2})).unwrap();
+    assert_eq!(copy_count(&s, b), 2);
+    s.execute("select.set", &json!({"ids": []})).unwrap();
+    let r = s.execute("addon.packFill.expand", &json!({"ids": [b.0]})).unwrap();
+    assert_eq!(r["ids"], json!([b.0]));
+    assert!(s.doc().unwrap().doc.node(b).unwrap().pack_fill().is_none());
+}
+
+/// `corners` and `patterns` are true or false.
+#[test]
+fn corners_and_patterns_must_be_true_or_false() {
+    let (mut s, _, _) = setup();
+    for key in ["corners", "patterns"] {
+        let e = s.execute("addon.packFill.make", &json!({ key: "yes" })).unwrap_err().to_string();
+        assert!(e.contains(key), "{e}");
+    }
+}
