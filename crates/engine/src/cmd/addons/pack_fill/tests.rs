@@ -356,3 +356,75 @@ fn copies_rounded_by_the_pixel_grid_stay_apart() {
     }
     assert!(overlapped.is_empty(), "{} overlaps, first {:?}", overlapped.len(), overlapped.first());
 }
+
+/// A small live fill whose hidden piece lies far from its shape, inside a 300 × 300 square to
+/// fill with it, both selected: → (session, the square, the small fill).
+fn nested_setup() -> (Session, NodeId, NodeId) {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+    let small = id(&s.execute("shape.rectangle", &json!({"x": 400, "y": 370, "width": 20, "height": 20})).unwrap());
+    let far = id(&s.execute("shape.ellipse", &json!({"x": 590, "y": 0, "width": 4, "height": 4})).unwrap());
+    s.execute("select.set", &json!({"ids": [small.0, far.0]})).unwrap();
+    let inner = id(&s.execute("addon.packFill.make", &json!({"container": small.0, "copies": 3})).unwrap());
+    let square = id(&s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 300, "height": 300})).unwrap());
+    s.execute("select.set", &json!({"ids": [square.0, inner.0]})).unwrap();
+    (s, square, inner)
+}
+
+/// Kept apart by outline, a live fill used as art is measured by what it draws: its hidden pieces,
+/// far from its shape, don't make its outline too big to fit.
+#[test]
+fn a_fills_hidden_pieces_do_not_count_in_its_outline() {
+    let (mut s, square, _) = nested_setup();
+    let r = s.execute("addon.packFill.make", &json!({"container": square.0, "copies": 20, "method": "outlines"})).unwrap();
+    assert_eq!((r["placed"].clone(), r["asked"].clone()), (json!(20), json!(20)), "{r}");
+}
+
+/// Release and Expand with a fill and a fill among its pieces both selected act on the outer one.
+#[test]
+fn release_and_expand_with_a_fill_inside_a_selected_fill() {
+    let (mut s, square, inner) = nested_setup();
+    let outer = id(&s.execute("addon.packFill.make", &json!({"container": square.0, "copies": 2})).unwrap());
+    s.execute("select.set", &json!({"ids": [outer.0, inner.0]})).unwrap();
+    let r = s.execute("addon.packFill.expand", &json!({})).unwrap();
+    assert_eq!(r["ids"], json!([outer.0]));
+    let d = &s.doc().unwrap().doc;
+    assert!(d.node(outer).unwrap().pack_fill().is_none() && d.node(inner).is_none(), "the outer fill expanded, its pieces gone");
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("select.set", &json!({"ids": [outer.0, inner.0]})).unwrap();
+    let r = s.execute("addon.packFill.release", &json!({})).unwrap();
+    assert_eq!(r["ids"], json!([square.0, inner.0]));
+    let d = &s.doc().unwrap().doc;
+    assert!(d.node(outer).is_none() && d.node(inner).is_some_and(|n| n.pack_fill().is_some()), "the inner fill given back, still live");
+}
+
+/// A fill replays from the journal as it was made, whatever Scale Corners is set to then: the
+/// recorded value wins over the preference.
+#[test]
+fn a_fill_replays_with_the_scale_corners_value_it_was_made_with() {
+    use vectorcraft_doc::LiveShape;
+    let radius = |s: &Session| {
+        let d = &s.doc().unwrap().doc;
+        let g = d.layers[0].children().unwrap().last().unwrap().clone();
+        match g.children().unwrap()[2].live_shape() {
+            Some(LiveShape::Rectangle { radii, xf, .. }) => radii[0] * xf.as_coeffs()[0],
+            _ => panic!("not a live rectangle"),
+        }
+    };
+    for (made_with, replayed_with, want) in [(true, false, 8.0), (false, true, 4.0)] {
+        let mut s = Session::new();
+        s.prefs.scale_corners = made_with;
+        s.execute("file.new", &json!({"width": 600, "height": 400})).unwrap();
+        let shape = id(&s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 300, "height": 300})).unwrap());
+        let piece = id(&s.execute("shape.rectangle", &json!({"x": 400, "y": 20, "width": 20, "height": 20, "radius": 4})).unwrap());
+        s.execute("select.set", &json!({"ids": [shape.0, piece.0]})).unwrap();
+        s.execute("addon.packFill.make", &json!({"container": shape.0, "scale": 200})).unwrap();
+        assert!((radius(&s) - want).abs() < 1e-9, "made with {made_with}: radius {}", radius(&s));
+        let mut r = Session::new();
+        r.prefs.scale_corners = replayed_with;
+        for (cmd, p) in &s.journal {
+            r.execute(cmd, p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"));
+        }
+        assert!((radius(&r) - want).abs() < 1e-9, "made with {made_with}, replayed with {replayed_with}: radius {}", radius(&r));
+    }
+}

@@ -18,7 +18,7 @@ use vectorcraft_doc::pack_fill::{PIECES, PackFillSpec};
 use vectorcraft_doc::{Document, Node, NodeId, NodeKind, SymbolBoxes};
 
 use super::super::edit::selected_roots;
-use super::super::object::{as_clipping_path, choice, keep_pixel_aligned, scaling, transform_patterns};
+use super::super::object::{as_clipping_path, choice, keep_pixel_aligned, scaling_options, transform_patterns};
 use super::super::typecmd::refresh_bounds_of;
 use super::super::{CommandSpec, bad, cmd, has_selection, number_or, switch_or};
 use crate::{Result, Session};
@@ -32,7 +32,7 @@ pub const EXPAND: &str = "addon.packFill.expand";
 /// The settings, as `addon.packFill.make` takes them (the shape to fill aside).
 macro_rules! settings {
     () => {
-        "seed?: whole number ≥ 0 (0; the same seed and settings give the same fill), copies?: 1..9999 (copies of each piece of art; default: each piece once), method?: \"centers\" (default: copies placed by their centres, so they may touch, overlap or reach past the edge) | \"outlines\" (each copy wholly inside the shape and clear of the others, by its outline's convex hull; those that find no room are left out), evenness?: 1..10 (7; 1: as drawn at random, 10: gaps as even as they get), scale?: % 0.1..10000 (100; every copy), varySize?: 1..10 (1, off; each copy between 1/varySize and varySize times), varyRotation?: 0..180 degrees (0, off; each copy turned up to this far either way), rotationStep?: 0..360 degrees (0: any angle; turns rounded to multiples of it), opacity?: [min, max] % 0..100 | null (default: the art's own; each copy's opacity drawn from the range), clip?: false (the copies clipped by the shape), scaleStrokes?: the Scale Strokes & Effects preference"
+        "seed?: whole number ≥ 0 (0; the same seed and settings give the same fill), copies?: 1..9999 (copies of each piece of art; default: each piece once), method?: \"centers\" (default: copies placed by their centres, so they may touch, overlap or reach past the edge) | \"outlines\" (each copy wholly inside the shape and clear of the others, by its outline's convex hull; those that find no room are left out), evenness?: 1..10 (7; 1: as drawn at random, 10: gaps as even as they get), scale?: % 0.1..10000 (100; every copy), varySize?: 1..10 (1, off; each copy between 1/varySize and varySize times), varyRotation?: 0..180 degrees (0, off; each copy turned up to this far either way), rotationStep?: 0..360 degrees (0: any angle; turns rounded to multiples of it), opacity?: [min, max] % 0..100 | null (default: the art's own; each copy's opacity drawn from the range), clip?: false (the copies clipped by the shape), scaleStrokes?: the Scale Strokes & Effects preference, corners?: the Scale Corners preference, patterns?: the Transform Pattern Tiles preference (these two are not kept with the fill)"
     };
 }
 /// The most copies in one fill.
@@ -143,8 +143,9 @@ fn outline_points(n: &Node, centre: craft_geom::Point, symbols: &SymbolBoxes, ou
             }
         }
         _ => match n.children() {
-            Some(children) if matches!(n.kind, NodeKind::Group { .. } | NodeKind::Compound { .. }) => {
-                for c in children {
+            Some(_) if matches!(n.kind, NodeKind::Group { .. } | NodeKind::Compound { .. }) => {
+                // A live fill's hidden pieces (and other hidden sources) draw nothing.
+                for c in n.editing_children() {
                     outline_points(c, centre, symbols, out);
                 }
             }
@@ -172,7 +173,7 @@ struct Settings {
 fn settings(s: &Session, p: &Value, base: Option<&Value>, c: &str) -> Result<Settings> {
     let mut merged = base.and_then(Value::as_object).cloned().unwrap_or_default();
     for (k, v) in p.as_object().into_iter().flatten() {
-        if !matches!(k.as_str(), "id" | "container") {
+        if !matches!(k.as_str(), "id" | "container" | "corners" | "patterns") {
             merged.insert(k.clone(), v.clone());
         }
     }
@@ -335,11 +336,14 @@ fn fill(d: &mut Document, shape: &Node, pieces: &[Node], set: &Settings, sc: vec
     Ok(Made { art, copy_ids, asked })
 }
 
-/// What scales with the copies of `pieces` besides their geometry, with `set`.
-fn copy_scaling(s: &mut Session, set: &Settings, pieces: &[NodeId]) -> Result<vectorcraft_doc::Scaling> {
+/// What scales with the copies of `pieces` besides their geometry, with `set` and `p`'s `corners`
+/// and `patterns` (each, else its preference). Noted in the journal by the names `p` takes, so a
+/// replay scales the copies alike whatever the preferences are then.
+fn copy_scaling(s: &mut Session, set: &Settings, p: &Value, pieces: &[NodeId]) -> Result<vectorcraft_doc::Scaling> {
     s.note_journal("scaleStrokes", json!(set.strokes));
-    let q = json!({ "strokes": set.strokes });
-    let mut sc = scaling(s, &q);
+    let q = json!({ "strokes": set.strokes, "corners": p.get("corners"), "patterns": p.get("patterns") });
+    let mut sc = scaling_options(s, &q);
+    s.note_journal("corners", json!(!sc.keep_corners));
     sc.patterns = transform_patterns(s, &q, pieces)?;
     Ok(sc)
 }
@@ -378,7 +382,7 @@ fn make(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "select the art to fill the shape with too"));
     }
     let set = settings(s, p, None, C)?;
-    let sc = copy_scaling(s, &set, &pieces)?;
+    let sc = copy_scaling(s, &set, p, &pieces)?;
     let mut placed = 0;
     let mut asked = 0;
     let id = s.edit("Fill Shape with Copies", |d, sel| {
@@ -429,7 +433,13 @@ fn targets(s: &Session, p: &Value, c: &str) -> Result<Vec<NodeId>> {
         return Ok(vec![target(s, p, c)?]);
     }
     let ids = selected_fills(s);
-    if ids.is_empty() { Err(bad(c, "select a fill made with Fill Shape with Copies")) } else { Ok(ids) }
+    if ids.is_empty() {
+        return Err(bad(c, "select a fill made with Fill Shape with Copies"));
+    }
+    // A fill inside another selected one (among its pieces) goes with that one.
+    let paths = s.doc()?.doc.index_paths(ids.iter().copied());
+    let inside = |id: &NodeId| paths.get(id).is_some_and(|p| paths.values().any(|q| q.len() < p.len() && p.starts_with(q)));
+    Ok(ids.iter().copied().filter(|id| !inside(id)).collect())
 }
 
 /// A live fill's pieces and shape.
@@ -452,7 +462,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(C, "the fill has no pieces left to copy"));
     }
     let piece_ids: Vec<NodeId> = pieces.iter().map(|n| n.id).collect();
-    let sc = copy_scaling(s, &set, &piece_ids)?;
+    let sc = copy_scaling(s, &set, p, &piece_ids)?;
     let mut placed = 0;
     let mut asked = 0;
     s.edit("Change Fill with Copies", |d, sel| {
