@@ -474,3 +474,30 @@ fn corners_and_patterns_must_be_true_or_false() {
         assert!(e.contains(key), "{e}");
     }
 }
+
+/// A fill given twice is expanded once: its shape stays.
+#[test]
+fn a_fill_given_twice_is_expanded_once() {
+    let (mut s, shape, _) = setup();
+    let g = id(&s.execute("addon.packFill.make", &json!({"copies": 2})).unwrap());
+    let r = s.execute("addon.packFill.expand", &json!({"ids": [g.0, g.0]})).unwrap();
+    assert_eq!(r["ids"], json!([g.0]));
+    let kids = s.doc().unwrap().doc.node(g).unwrap().children().unwrap().clone();
+    assert_eq!((kids[0].id, kids.len()), (shape, 5), "the shape and 4 copies");
+    s.execute("edit.undo", &json!({})).unwrap();
+    let r = s.execute("addon.packFill.release", &json!({"ids": [g.0, g.0]})).unwrap();
+    assert_eq!(r["ids"].as_array().unwrap().len(), 3, "{r}");
+}
+
+/// Given by id, a fill among the pieces of another one given goes with that one, as it does
+/// when both are selected.
+#[test]
+fn a_fill_given_inside_another_given_one_goes_with_it() {
+    let (mut s, square, inner) = nested_setup();
+    let outer = id(&s.execute("addon.packFill.make", &json!({"container": square.0, "copies": 2})).unwrap());
+    let r = s.execute("addon.packFill.release", &json!({"ids": [outer.0, inner.0]})).unwrap();
+    assert_eq!(r["ids"], json!([square.0, inner.0]));
+    s.execute("edit.undo", &json!({})).unwrap();
+    let r = s.execute("addon.packFill.expand", &json!({"ids": [inner.0, outer.0]})).unwrap();
+    assert_eq!(r["ids"], json!([outer.0]));
+}

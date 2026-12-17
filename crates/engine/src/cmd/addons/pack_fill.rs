@@ -32,7 +32,7 @@ pub const EXPAND: &str = "addon.packFill.expand";
 /// The settings, as `addon.packFill.make` takes them (the shape to fill aside).
 macro_rules! settings {
     () => {
-        "seed?: whole number ≥ 0 (0; the same seed and settings give the same fill), copies?: 1..9999 (copies of each piece of art; default: each piece once), method?: \"centers\" (default: copies placed by their centres, so they may touch, overlap or reach past the edge) | \"outlines\" (each copy wholly inside the shape and clear of the others, by its outline's convex hull; those that find no room are left out), evenness?: whole number 1..10 (7; 1: as drawn at random, 10: gaps as even as they get), scale?: % 0.1..10000 (100; every copy), varySize?: 1..10 (1, off; each copy between 1/varySize and varySize times), varyRotation?: 0..180 degrees (0, off; each copy turned up to this far either way), rotationStep?: 0..360 degrees (0: any angle; turns rounded to multiples of it), opacity?: [min, max] % 0..100 | null (default: the art's own; each copy's opacity drawn from the range), clip?: false (the copies clipped by the shape), scaleStrokes?: the Scale Strokes & Effects preference, corners?: the Scale Corners preference, patterns?: the Transform Pattern Tiles preference (these two are not kept with the fill: a change uses the preference unless given)"
+        "seed?: whole number ≥ 0 (0; the same seed and settings give the same fill), copies?: whole number 1..9999 (copies of each piece of art; default: each piece once), method?: \"centers\" (default: copies placed by their centres, so they may touch, overlap or reach past the edge) | \"outlines\" (each copy wholly inside the shape and clear of the others, by its outline's convex hull; those that find no room are left out), evenness?: whole number 1..10 (7; 1: as drawn at random, 10: gaps as even as they get), scale?: % 0.1..10000 (100; every copy), varySize?: 1..10 (1, off; each copy between 1/varySize and varySize times), varyRotation?: 0..180 degrees (0, off; each copy turned up to this far either way), rotationStep?: 0..360 degrees (0: any angle; turns rounded to multiples of it), opacity?: [min, max] % 0..100 | null (default: the art's own; each copy's opacity drawn from the range), clip?: false (the copies clipped by the shape), scaleStrokes?: the Scale Strokes & Effects preference, corners?: the Scale Corners preference, patterns?: the Transform Pattern Tiles preference (these two are not kept with the fill: a change uses the preference unless given)"
     };
 }
 /// The most copies in one fill.
@@ -47,7 +47,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             params: concat!(
-                "{container?: id (the shape to fill: a closed path or compound path; default: the selected one with the largest bounding box), ",
+                "{container?: id (the shape to fill: a closed path or compound path, one of the selected objects; default: the selected one with the largest bounding box), ",
                 settings!(),
                 "} fill the shape with copies of every other selected object (each a piece; a group is one piece), drawn at random from the seed, nudged apart for even gaps, each with its own size, turn and opacity when asked. The result is a live fill in the shape's place, selected: one group of the pieces (hidden, its first child), the shape and the copies, which keeps the settings (addon.packFill.edit changes them). One undo step → {id, placed (copies made), asked (copies asked for)}"
             ),
@@ -439,8 +439,8 @@ fn target(s: &Session, p: &Value, c: &str) -> Result<NodeId> {
     Ok(id)
 }
 
-/// The live fills `p.ids` names, or the selected ones; each must be editable. A fill inside
-/// another one listed (among its pieces) goes with that one.
+/// The live fills `p.ids` names, or the selected ones, each once; a fill inside another one listed
+/// (among its pieces) goes with that one. Each that is left must be editable.
 fn targets(s: &Session, p: &Value, c: &str) -> Result<Vec<NodeId>> {
     let ids = match p.get("ids").filter(|v| !v.is_null()) {
         Some(_) => checked_ids_param(s, p, "ids", c)?,
@@ -449,10 +449,13 @@ fn targets(s: &Session, p: &Value, c: &str) -> Result<Vec<NodeId>> {
     if ids.is_empty() {
         return Err(bad(c, "select a fill made with Fill Shape with Copies"));
     }
+    let mut seen = std::collections::HashSet::new();
+    let ids: Vec<NodeId> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
+    let ids = outermost(&s.doc()?.doc, ids);
     for id in &ids {
         editable_fill(s, *id, c)?;
     }
-    Ok(outermost(&s.doc()?.doc, ids))
+    Ok(ids)
 }
 
 /// A live fill's pieces and shape.
