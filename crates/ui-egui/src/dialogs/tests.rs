@@ -1170,7 +1170,7 @@ fn menu_dialog_app(command: &str) -> VectorcraftApp {
     let mut app = window(VectorcraftApp::new(Session::new(), Default::default()));
     app.run("file.new", json!({"width": 200, "height": 200, "artboards": 2})).unwrap();
     let crease = app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 60, "height": 20})).unwrap()["id"].as_u64().unwrap();
-    app.run("shape.rectangle", json!({"x": 100, "y": 10, "width": 60, "height": 20})).unwrap();
+    let plain = app.run("shape.rectangle", json!({"x": 100, "y": 10, "width": 60, "height": 20})).unwrap()["id"].as_u64().unwrap();
     app.run(crate::addons::packaging::SET_ROLE, json!({"role": "crease", "ids": [crease]})).unwrap();
     // A variable and a data set, for the dialogs that edit one.
     app.session.execute("variable.define", &json!({"name": "Name", "kind": "text"})).unwrap();
@@ -1179,7 +1179,16 @@ fn menu_dialog_app(command: &str) -> VectorcraftApp {
     if let Some(make) = envelope_for(command) {
         app.session.execute(make, &json!({})).unwrap();
     }
+    // Select Matching Shapes looks for the shape of the one path selected.
+    if command == crate::addons::select::shapes::COMMAND {
+        app.run("select.set", json!({"ids": [plain]})).unwrap();
+    }
     app
+}
+
+/// Whether `command`'s dialog needs a drawing of its own from [`menu_dialog_app`] to open.
+fn needs_own_drawing(command: &str) -> bool {
+    envelope_for(command).is_some() || command == crate::addons::select::shapes::COMMAND
 }
 
 /// The command that makes the envelope `command`'s dialog needs selected, if it needs one.
@@ -1274,12 +1283,13 @@ fn menu_dialog_params_text_lists_every_command_whose_dialog_it_opens() {
         app.session.commands().into_iter().map(|c| c.id.to_string()).chain(crate::menus::UI_COMMANDS.iter().map(|c| c.0.to_string())).collect();
     let mut missing = Vec::new();
     for id in ids {
-        // The Reset and Envelope Options dialogs open only with an envelope selected.
-        if envelope_for(&id).is_some() {
+        // The Reset and Envelope Options dialogs open only with an envelope selected, Select Matching
+        // Shapes only with one path selected.
+        if needs_own_drawing(&id) {
             app = menu_dialog_app(&id);
         }
         if app.run("ui.menuDialog", json!({"command": id})).is_err() {
-            if envelope_for(&id).is_some() {
+            if needs_own_drawing(&id) {
                 app = menu_dialog_app("");
             }
             continue;

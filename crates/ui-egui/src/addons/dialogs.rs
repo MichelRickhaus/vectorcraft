@@ -32,13 +32,26 @@ pub(crate) struct Spec {
 
 impl Spec {
     fn params(&self, app: &VectorcraftApp, fields: &DialogFields) -> Result<Value, String> {
+        // A dialog holding object ids from when it opened ([`HISTORY_AT_OPEN`]): an
+        // Undo or Redo since may have freed them, and later art may reuse them.
+        if let Some(at) = fields.int(HISTORY_AT_OPEN)
+            && app.session.active().is_some_and(|st| i64::try_from(st.history_restores).ok() != Some(at))
+        {
+            return Err(tl!("The document went back to an earlier state. Open this dialog again to go on.").to_owned());
+        }
         let mut params = (self.params)(fields);
+        if let Some(p) = params.as_object_mut() {
+            p.remove(HISTORY_AT_OPEN);
+        }
         if self.command == "addon.arrange.artboardGuides" {
             super::arrange::resolve_guides_artboard(app, &mut params)?;
         }
         Ok(params)
     }
 }
+
+/// The dialog field holding the document's history restores when a dialog holding object ids opened.
+pub(crate) const HISTORY_AT_OPEN: &str = "historyAtOpen";
 
 /// The add-on dialog open now and the live preview it drives; one at a time, since a preview owns the document.
 #[derive(Default)]
@@ -189,9 +202,21 @@ pub(crate) fn open_from_menu(app: &mut VectorcraftApp, id: &str) -> Option<Resul
         color::random_fill::COMMAND => color::random_fill::open,
         select::COMMAND => select::open,
         select::points_only::COMMAND => select::points_only::open,
+        select::find::COMMAND => select::find::open,
+        select::random_part::COMMAND => select::random_part::open,
+        select::shapes::COMMAND => select::shapes::open,
+        select::shapes::REPLACE => select::shapes::open_replace,
         _ => return super::arrange::open(app, id),
     };
     Some(open(app))
+}
+
+/// Whether `command` with `params` only changes the selection: its OK runs it without an interaction (an undo step), and a
+/// preview's error clears once a later preview or OK succeeds.
+fn selects_only(command: &str, params: &Value) -> bool {
+    [super::select::points_only::COMMAND, super::select::shapes::COMMAND, super::select::random_part::COMMAND, super::select::find::COMMAND]
+        .contains(&command)
+        || (command == super::select::shapes::REPLACE && params["findOnly"] == json!(true))
 }
 
 /// Once per frame: runs the preview of the open add-on dialog, commits or cancels it when the dialog has
@@ -230,6 +255,7 @@ fn pump_commit(app: &mut VectorcraftApp) {
     {
         let mut preview = mem::take(&mut app.addon_dialogs.preview);
         let label = vectorcraft_engine::find_command(spec.command).map_or(spec.command, |command| command.label);
+        let tracks_preview_error = tracks_preview_error || params.as_ref().is_ok_and(|p| selects_only(spec.command, p));
         let answer = match params {
             Ok(params) => {
                 // Parameter errors can recover with Preview off; command errors need a successful run.
@@ -279,17 +305,26 @@ fn pump_commit(app: &mut VectorcraftApp) {
                 app.status(tl!("The opening artboard was deleted. Reopen this dialog to continue."));
             } else {
                 let answer = match spec.params(app, &result.fields) {
-                    Ok(params) if spec.command == super::select::points_only::COMMAND => preview.commit_selection(app, spec.command, params),
-                    Ok(params) => preview.commit(app, spec.command, params),
+                    Ok(params) => {
+                        let selects = selects_only(spec.command, &params);
+                        let done = if selects {
+                            preview.commit_selection(app, spec.command, params.clone())
+                        } else {
+                            preview.commit(app, spec.command, params.clone())
+                        };
+                        done.map(|_| params)
+                    }
                     Err(error) => {
                         preview.cancel(app);
                         Err(error)
                     }
                 };
-                if let Err(error) = answer {
-                    app.status(error);
-                } else {
-                    clear_preview_error(app);
+                match answer {
+                    Err(error) => app.status(error),
+                    Ok(params) => {
+                        clear_preview_error(app);
+                        super::select::shapes::committed(app, spec.command, &result.fields, params);
+                    }
                 }
             }
             app.addon_dialogs.open = None;
