@@ -1512,25 +1512,79 @@ fn a_ruler_guide_is_no_replacement() {
     assert!(s.doc().unwrap().doc.node(other).is_some(), "the match stays");
 }
 
-/// Review: a random pick goes on only from a position it can reach; one past the most is an error,
-/// not a result for another position.
-#[test]
-fn pick_from_past_the_most_is_an_error() {
+/// A sample square, three matches to its right and above them a group of a triangle (3 anchors,
+/// the top member) and a circle (4).
+fn three_matches_and_two_members() -> (Session, NodeId, [NodeId; 3], NodeId) {
     let mut s = Session::new();
     s.execute("file.new", &json!({"width": 800, "height": 400})).unwrap();
     let sample = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
-    rect(&mut s, 100.0, 10.0, 20.0, 20.0);
+    let m = [100.0, 150.0, 200.0].map(|x| rect(&mut s, x, 10.0, 20.0, 20.0));
     let a = s.execute("shape.ellipse", &json!({"x": 10, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
-    let b = s.execute("shape.ellipse", &json!({"x": 30, "y": 300, "width": 4, "height": 4})).unwrap()["id"].as_u64().unwrap();
+    let b = s.execute("shape.polygon", &json!({"cx": 30, "cy": 302, "radius": 3, "sides": 3})).unwrap()["id"].as_u64().unwrap();
     s.execute("select.set", &json!({"ids": [a, b]})).unwrap();
     s.execute("object.group", &json!({})).unwrap();
     let group = s.doc().unwrap().selection.objects[0];
-    let run = |s: &mut Session, from: u64| {
-        s.execute(
-            "addon.select.replaceByShape",
-            &json!({"sample": sample.0, "replacement": group.0, "pick": "random", "pickFrom": from, "findOnly": true}),
-        )
+    (s, sample, m, group)
+}
+
+/// Review: a run goes on from the `pickNext` the last one returned, however far on it is: one
+/// match at a time takes the members replacing them all at once from there takes, also at random.
+#[test]
+fn every_returned_pick_next_goes_on() {
+    let anchors = |s: &Session, r: &Value| -> Vec<usize> {
+        r["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| s.doc().unwrap().doc.node(NodeId(id.as_u64().unwrap())).unwrap().path_data().unwrap().subpaths[0].anchors.len())
+            .collect()
     };
-    assert!(run(&mut s, super::MAX_PICK_FROM as u64).is_ok());
-    assert!(run(&mut s, super::MAX_PICK_FROM as u64 + 1).is_err());
+    for pick in ["inOrder", "random"] {
+        for start in [0u64, 1_000_000, 1 << 40] {
+            let (mut s, sample, _, group) = three_matches_and_two_members();
+            let p = json!({"sample": sample.0, "replacement": group.0, "pick": pick, "seed": 7, "pickFrom": start});
+            let r = s.execute("addon.select.replaceByShape", &p).unwrap();
+            let at_once = anchors(&s, &r);
+            let (mut s, sample, m, group) = three_matches_and_two_members();
+            let (mut from, mut one_by_one) = (start, vec![]);
+            for target in m {
+                let p = json!({"sample": sample.0, "replacement": group.0, "pick": pick, "seed": 7, "pickFrom": from, "only": [target.0]});
+                let r = s.execute("addon.select.replaceByShape", &p).unwrap_or_else(|e| panic!("{pick} from {from}: {e}"));
+                one_by_one.extend(anchors(&s, &r));
+                from = r["pickNext"].as_u64().unwrap();
+            }
+            assert_eq!(one_by_one, at_once, "{pick} from {start}");
+        }
+    }
+}
+
+/// Review: with every member used once, find-only selects nothing, as no path would get a copy.
+#[test]
+fn find_only_past_the_last_member_selects_nothing() {
+    let (mut s, sample, _, group) = three_matches_and_two_members();
+    s.execute("select.set", &json!({"ids": [group.0]})).unwrap();
+    let p = json!({"sample": sample.0, "replacement": group.0, "pick": "randomOnce", "pickFrom": 2, "findOnly": true});
+    let r = s.execute("addon.select.replaceByShape", &p).unwrap();
+    assert_eq!(r["ids"], json!([]));
+    assert!(s.doc().unwrap().selection.objects.is_empty(), "the group no longer selected");
+}
+
+/// Review: stepping leaves out what the selection can't hold, a path made into a guide while
+/// guides are locked, so it reaches the objects after it. (A ruler guide's id is refused.)
+#[test]
+fn step_leaves_out_what_cannot_be_selected() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let a = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let made = rect(&mut s, 100.0, 10.0, 20.0, 20.0);
+    s.execute("select.set", &json!({"ids": [made.0]})).unwrap();
+    s.execute("view.guides.make", &json!({})).unwrap();
+    s.execute("view.guides.lock", &json!({"locked": true})).unwrap();
+    s.execute("select.none", &json!({})).unwrap();
+    let r = s.execute("addon.select.step", &json!({"ids": [made.0, a.0]})).unwrap();
+    assert_eq!((r["id"].clone(), r["count"].clone()), (json!(a.0), json!(1)), "{r}");
+    assert_eq!(s.doc().unwrap().selection.objects, vec![a]);
+    s.execute("guide.add", &json!({"pos": 200})).unwrap();
+    let guide = s.execute("guide.list", &json!({})).unwrap()[0]["id"].as_u64().unwrap();
+    assert!(s.execute("addon.select.step", &json!({"ids": [guide, a.0]})).is_err(), "a ruler guide's id is refused");
 }

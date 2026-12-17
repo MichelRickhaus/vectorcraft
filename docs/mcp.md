@@ -22174,7 +22174,7 @@ the selection searched with `within: "selection"` is not among them),
 pick?, seed?, keepPaint?, keepTransparency?, scale?, angle?, placeAt?, only?, findOnly?, scaleStrokes?}` (Replace Matching Shapes…) puts a copy of the replacement art on each other path that draws the sample's
 shape, found as `addon.select.byShape` finds them (same options). Each copy is laid over its path as the sample is laid
 over that path: moved, and turned, scaled or mirrored as the options allow, so art drawn on the sample lands the same
-way on every match. The replacement may not be a ruler guide or a layer. With neither id given, the two selected objects are the sample (the lower, a path or a compound path) and
+way on every match. The replacement may not be a ruler guide or a layer. Plug-ins may not call it; they may call `addon.select.byShape`. With neither id given, the two selected objects are the sample (the lower, a path or a compound path) and
 the replacement (the upper). Each copy takes its path's place in the stacking order; `keep` (off) keeps the paths
 found under their copies. `pick` (default `whole`: the replacement as it is) puts one member of a replacement group on
 each path instead, moved so its centre is where the group's centre was: `inOrder` uses the members in turn from the top
@@ -22200,8 +22200,8 @@ the copies are selected. With no other path of that shape it is an error. It ret
 
 `addon.select.step {ids, direction?}` (Step Through Objects) selects one of the objects `ids` lists on its own, in that
 order: with the selection one of them, the one after it (after the last, the first again), or before it with
-`direction: "previous"`; otherwise the first (the last for previous). Objects deleted since, hidden or locked are left
-out; with none left it is an error. Only the selection changes. It returns `id`, `index` (1-based, among those left),
+`direction: "previous"`; otherwise the first (the last for previous). Objects deleted since, hidden or locked, and
+paths made into guides while guides are locked, are left out; with none left it is an error. Only the selection changes. It returns `id`, `index` (1-based, among those left),
 `count` and `bounds` (`[x0, y0, x1, y1]`, the object's geometric bounds). Next Match and Previous Match in Object ›
 Plug-ins › Selection Tools are UI commands (`addon.select.nextMatch`, `addon.select.previousMatch`, remote mode only)
 that run it: the first step takes the selection (several objects, as Select Matching Shapes leaves them) as the list,
@@ -22221,9 +22221,10 @@ piece without one gets none); `firstAnchor` takes the first piece's first anchor
 comes from the segment's next control point (the other handle, else the other anchor); at a corner a copy is turned
 across the line halving the two directions, as before. `findOnly`
 selects the paths the same plan puts copies on. With `randomOnce`, once every member has been used (from `pickFrom`),
-nothing changes and the result has `count` 0 and the selection stays, as long as the paths found have points to put
+nothing changes and the result has `count` 0 and the selection stays (with `findOnly`, nothing is
+selected, as no path would get a copy), as long as the paths found have points to put
 copies on (with none, it is the same error as without `pickFrom`). The desktop's Replace This Match then stops and
-says that every group member is used, leaving the matches left as they are. `pickFrom` (whole number, 0 to 1,000,000, default 0) makes the first copy take the
+says that every group member is used, leaving the matches left as they are. `pickFrom` (whole number, default 0) makes the first copy take the
 member pick that position would take, and the result's `pickNext` is the position after the last copy that took a member
 (`pickFrom` again when none did: with `pick` `whole`, or with `randomOnce` once every member is used): Replace This
 Match passes it on, so one match at a time takes the members as replacing them all at once does. `corners` and

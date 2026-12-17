@@ -804,6 +804,7 @@ mod tests {
             "object.repeater.tool",
             "prefs.set",
             "addon.select.shapeSearches",
+            "addon.select.replaceByShape",
             "stroke.arrowheads.list",
         ] {
             let Some(spec) = crate::cmd::find_command(id) else { panic!("no command {id}") };
