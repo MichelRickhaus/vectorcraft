@@ -583,8 +583,12 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
                 parted += 1;
                 continue;
             }
-            for m in moves {
-                taken.entry(cell(m.0)).or_default().push(m);
+            // Only moves that shared points follow can part others: an end that can't follow moves
+            // no shared point, so it holds back no other end either.
+            if i == 0 || can_follow(s, cid)? {
+                for m in moves {
+                    taken.entry(cell(m.0)).or_default().push(m);
+                }
             }
             kept.push((cid, csi, n, end));
         }
