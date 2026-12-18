@@ -501,3 +501,16 @@ fn a_fill_given_inside_another_given_one_goes_with_it() {
     let r = s.execute("addon.packFill.expand", &json!({"ids": [inner.0, outer.0]})).unwrap();
     assert_eq!(r["ids"], json!([outer.0]));
 }
+
+/// An id that is not a fill is refused even when it lies inside a fill given with it.
+#[test]
+fn an_id_inside_a_given_fill_that_is_not_a_fill_is_refused() {
+    let (mut s, _, _) = setup();
+    let g = id(&s.execute("addon.packFill.make", &json!({"copies": 2})).unwrap());
+    let copy = s.doc().unwrap().doc.node(g).unwrap().children().unwrap()[2].id;
+    for cmd in ["addon.packFill.release", "addon.packFill.expand"] {
+        let e = s.execute(cmd, &json!({"ids": [g.0, copy.0]})).unwrap_err().to_string();
+        assert!(e.contains("not a fill"), "{cmd}: {e}");
+    }
+    assert!(s.doc().unwrap().doc.node(g).unwrap().pack_fill().is_some(), "the fill is as it was");
+}

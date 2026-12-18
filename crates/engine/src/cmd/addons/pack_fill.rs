@@ -49,7 +49,7 @@ pub fn specs() -> Vec<CommandSpec> {
             params: concat!(
                 "{container?: id (the shape to fill: a closed path or compound path, one of the selected objects; default: the selected one with the largest bounding box), ",
                 settings!(),
-                "} fill the shape with copies of every other selected object (each a piece; a group is one piece), drawn at random from the seed, nudged apart for even gaps, each with its own size, turn and opacity when asked. The result is a live fill in the shape's place, selected: one group of the pieces (hidden, its first child), the shape and the copies, which keeps the settings (addon.packFill.edit changes them). One undo step → {id, placed (copies made), asked (copies asked for)}"
+                "} fill the shape with copies of every other selected object (each a piece; a group is one piece; an object inside another selected one counts with that one only), drawn at random from the seed, nudged apart for even gaps, each with its own size, turn and opacity when asked. The result is a live fill in the shape's place, selected: one group of the pieces (hidden, its first child), the shape and the copies, which keeps the settings (addon.packFill.edit changes them). One undo step → {id, placed (copies made), asked (copies asked for)}"
             ),
             ..cmd!("addon.packFill.make", "Fill Shape with Copies", ["Object", "Plug-ins", "Arrange Tools"], None, "", can_make, make)
         },
@@ -90,13 +90,18 @@ fn selected_fills(s: &Session) -> Vec<NodeId> {
     st.selection.objects.iter().copied().filter(|id| editable(*id) && st.doc.node(*id).is_some_and(|n| n.pack_fill().is_some())).collect()
 }
 
-/// `id` is a live fill that can be edited, or the error saying why not.
-fn editable_fill(s: &Session, id: NodeId, c: &str) -> Result<()> {
-    let d = &s.doc()?.doc;
-    if d.node(id).is_none_or(|n| n.pack_fill().is_none()) {
+/// `id` is a live fill, or the error saying it isn't.
+fn is_fill(s: &Session, id: NodeId, c: &str) -> Result<()> {
+    if s.doc()?.doc.node(id).is_none_or(|n| n.pack_fill().is_none()) {
         return Err(bad(c, format!("object {} is not a fill made with Fill Shape with Copies", id.0)));
     }
-    if !d.is_editable(id) {
+    Ok(())
+}
+
+/// `id` is a live fill that can be edited, or the error saying why not.
+fn editable_fill(s: &Session, id: NodeId, c: &str) -> Result<()> {
+    is_fill(s, id, c)?;
+    if !s.doc()?.doc.is_editable(id) {
         return Err(bad(c, format!("the fill {} is locked or hidden", id.0)));
     }
     Ok(())
@@ -440,7 +445,7 @@ fn target(s: &Session, p: &Value, c: &str) -> Result<NodeId> {
 }
 
 /// The live fills `p.ids` names, or the selected ones, each once; a fill inside another one listed
-/// (among its pieces) goes with that one. Each that is left must be editable.
+/// (among its pieces) goes with that one. Each must be a fill, and each that is left editable.
 fn targets(s: &Session, p: &Value, c: &str) -> Result<Vec<NodeId>> {
     let ids = match p.get("ids").filter(|v| !v.is_null()) {
         Some(_) => checked_ids_param(s, p, "ids", c)?,
@@ -451,6 +456,10 @@ fn targets(s: &Session, p: &Value, c: &str) -> Result<Vec<NodeId>> {
     }
     let mut seen = std::collections::HashSet::new();
     let ids: Vec<NodeId> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
+    // Every id given is a fill, a nested one too; only those left are checked for locks.
+    for id in &ids {
+        is_fill(s, *id, c)?;
+    }
     let ids = outermost(&s.doc()?.doc, ids);
     for id in &ids {
         editable_fill(s, *id, c)?;
