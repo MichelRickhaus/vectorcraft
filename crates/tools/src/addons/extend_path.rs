@@ -452,7 +452,8 @@ impl Tool for ExtendPathTool {
                     return vec![];
                 }
                 let r = craft_geom::Rect::from_points(start, ev.pos);
-                // A click away from the art drops the selection, as the Selection tool's does.
+                // A click away from any end drops the selection, even on artwork: unlike the
+                // Selection tool's, it does not select what it lands on.
                 if r.width() < cx.tol(3.0) && r.height() < cx.tol(3.0) {
                     return if toggle { vec![] } else { vec![Action::Exec("select.none".into(), json!({}))] };
                 }

@@ -1740,6 +1740,24 @@ fn shared_ends_the_batch_would_part_stay_together() {
     assert!((end(a).x - 80.0).abs() < 1e-6);
 }
 
+/// Review: an end that Keep Shared Points Together can't move (here outside the isolated object)
+/// can't follow the dragged end, so it takes its own change instead of being left behind.
+#[test]
+fn a_shared_end_that_cannot_follow_takes_its_own_change() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    s.execute("object.isolate", &json!({"id": a.0})).unwrap();
+    let r = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end", "factor": 0.5}]}))
+        .unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(0)), "{r}");
+    assert!(r.get("warning").is_none(), "{r}");
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!((end(a).x - 80.0).abs() < 1e-6 && (end(b).x - 90.0).abs() < 1e-6, "{:?} {:?}", end(a), end(b));
+}
+
 /// Review: the anchors one extend's paths hold together are bounded, so a long list of long
 /// spirals stops early.
 #[test]

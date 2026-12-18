@@ -72,7 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Extend Path",
             [],
             None,
-            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (one whose change would pass 1000000 pt either way, or with Keep Shared Points Together on one sharing a point with an end already changing but landing elsewhere, takes no change of its own (with Keep Shared Points Together it may still follow an end it shares a point with), is counted in skipped, and `warning` says so) (at most 10000 more ends to change with it, by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it → {id, length (pt), changed and skipped (with also)}",
+            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (one whose change would pass 1000000 pt either way, or with Keep Shared Points Together on one sharing a point with an end already changing but landing elsewhere, takes no change of its own (with Keep Shared Points Together it may still follow an end it shares a point with; a guide, or a path outside the isolated object, can't follow, so it is not left out for sharing a point), is counted in skipped, and `warning` says so) (at most 10000 more ends to change with it, by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it → {id, length (pt), changed and skipped (with also)}",
             has_doc,
             extend
         ),
@@ -493,7 +493,6 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     // The other ends to change with it: by the same length, or with `share` by the same share of
     // each path's own length. One that can't be shortened that much is left as it is.
     let share = switch_or(p, "share", false, C)?;
-    let own = subpath_length(&sp);
     // The anchors the batch makes, bounded as it goes so a long list of long spirals stops early.
     let mut anchors = new.anchors.len();
     let mut changed = usize::from(new != sp);
@@ -506,6 +505,8 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
         if list.len() > MAX_ALSO {
             return Err(bad(C, "`also` takes at most 10000 ends"));
         }
+        // The dragged path's own length, measured only when a share needs it.
+        let own = if share && !list.is_empty() { subpath_length(&sp) } else { 0.0 };
         for e in list {
             let (oid, osi, osp, ostart) = named_end(s, e, C)?;
             if changes.iter().any(|(i, k, _, _)| *i == oid && *k == osi) {
@@ -538,10 +539,14 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // With Keep Shared Points Together on, an end that shares a point with one already changing
     // but would land elsewhere is left as it is: it then follows the other, and they stay together.
+    // One that can't follow (a guide, or outside the isolated object) takes its own change.
     if changes.len() > 1
         && let Some(tol) = shared_edge::together_tolerance(s)
     {
-        let d = &s.doc()?.doc;
+        let st = s.doc()?;
+        let d = &st.doc;
+        let in_scope = st.editable_in_isolation();
+        let can_follow = |id: NodeId| in_scope(id) && d.node(id).is_some_and(|n| matches!(n.kind, NodeKind::Path { guide: false, .. }));
         // The moves kept so far, by cells as large as the tolerance: a point's neighbours lie in
         // the cells around its own.
         let size = tol.max(1e-9);
@@ -557,6 +562,7 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
                 _ => vec![],
             };
             let parts = i > 0
+                && can_follow(cid)
                 && moves.iter().any(|(from, to)| {
                     let (cx, cy) = cell(*from);
                     (cx - 1..=cx + 1)
