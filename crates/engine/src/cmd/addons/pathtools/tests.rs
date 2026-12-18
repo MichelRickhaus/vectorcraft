@@ -1758,6 +1758,51 @@ fn a_shared_end_that_cannot_follow_takes_its_own_change() {
     assert!((end(a).x - 80.0).abs() < 1e-6 && (end(b).x - 90.0).abs() < 1e-6, "{:?} {:?}", end(a), end(b));
 }
 
+/// Review: an end outside the isolated object takes its own change but moves no shared point in it:
+/// a point shared with the dragged end follows the dragged end, even when the outside end is
+/// nearer the start of the sort by x.
+#[test]
+fn an_end_outside_the_isolated_object_moves_no_shared_point_in_it() {
+    let mut s = session();
+    s.set_tool_options(
+        Some(vectorcraft_tools::addons::shared_edge::ID),
+        &serde_json::Map::from_iter([("together".to_string(), json!(true)), ("tolerance".to_string(), json!(1.0))]),
+    );
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let c = line(&mut s, &[(100.0, -50.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(99.5, 50.0), (99.5, 0.0)], false);
+    s.execute("select.set", &json!({"ids": [a.0, c.0]})).unwrap();
+    let g = s.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.isolate", &json!({"id": g})).unwrap();
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end", "factor": 0.5}]}))
+        .unwrap();
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!((end(a).x - 80.0).abs() < 1e-6, "{:?}", end(a));
+    assert!(end(c).distance(end(a)) < 1e-6, "the shared point follows the dragged end: {:?} {:?}", end(c), end(a));
+    assert!((end(b).y - 10.0).abs() < 1e-6, "the outside end takes its own change: {:?}", end(b));
+}
+
+/// Review: an end on a path locked since it was picked is left out, and the dragged path and the
+/// other ends still change.
+#[test]
+fn an_end_on_a_path_locked_since_it_was_picked_is_left_out() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let c = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
+    s.execute("object.lock", &json!({"ids": [b.0]})).unwrap();
+    let r = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": a.0, "end": "end", "length": 20, "also": [{"id": b.0, "end": "end"}, {"id": c.0, "end": "end"}]}),
+        )
+        .unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("locked or hidden")), "{r}");
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!((end(a).x - 120.0).abs() < 1e-6 && (end(c).x - 120.0).abs() < 1e-6 && (end(b).x - 100.0).abs() < 1e-6);
+}
+
 /// Review: the anchors one extend's paths hold together are bounded, so a long list of long
 /// spirals stops early.
 #[test]

@@ -16,9 +16,9 @@
 //! I crossings, L the length readout, M absolute or percentages, R the radius, V the bend's side,
 //! ↑ ↓ a spiral's winding, ← → the scaled or fixed radius, Q random variation of the other paths'
 //! change (each by up to O/P the most variation, S new random amounts); Escape drops the drag.
-//! Return opens the tool's options. A drag away from any end selects with a marquee, as the
-//! Selection tool's does (Shift adds or takes away), so paths to extend together can be picked
-//! without changing tools.
+//! Return opens the tool's options. A drag away from any end selects with a marquee (Shift adds or
+//! takes away), so paths to extend together can be picked without changing tools. It always takes
+//! what it touches, whatever the Marquee Selection preference the Selection tool follows.
 
 use craft_geom::{PathData, Point, SubPath, Vec2};
 use craft_pathops::addons::pathtools::{self as pt, Bend, ExtendMode, Radius, extend_length_to_bent, extend_open_bent};

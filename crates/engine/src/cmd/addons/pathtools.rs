@@ -72,7 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Extend Path",
             [],
             None,
-            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (one whose change would pass 1000000 pt either way, or with Keep Shared Points Together on one sharing a point with an end already changing but landing elsewhere, takes no change of its own (with Keep Shared Points Together it may still follow an end it shares a point with; a guide, or a path outside the isolated object, can't follow, so it is not left out for sharing a point), is counted in skipped, and `warning` says so) (at most 10000 more ends to change with it, by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it → {id, length (pt), changed and skipped (with also)}",
+            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (one whose change would pass 1000000 pt either way, or with Keep Shared Points Together on one sharing a point with an end already changing but landing elsewhere, takes no change of its own (with Keep Shared Points Together it may still follow an end it shares a point with; a guide, or a path outside the isolated object, can't follow, so it is not left out for sharing a point, and moves no shared point itself; one on a path locked or hidden since it was picked is left out too), is counted in skipped, and `warning` says so) (at most 10000 more ends to change with it, by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it → {id, length (pt), changed and skipped (with also)}",
             has_doc,
             extend
         ),
@@ -500,6 +500,7 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     let mut skipped = 0usize;
     let mut too_far = 0usize;
     let mut parted = 0usize;
+    let mut locked = 0usize;
     if let Some(also) = p.get("also").filter(|v| !v.is_null()) {
         let list = also.as_array().ok_or_else(|| bad(C, "`also` must be a list of {id, subpath?, end}"))?;
         if list.len() > MAX_ALSO {
@@ -508,6 +509,14 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
         // The dragged path's own length, measured only when a share needs it.
         let own = if share && !list.is_empty() { subpath_length(&sp) } else { 0.0 };
         for e in list {
+            // An end on a path locked or hidden since it was picked is left out; the rest go ahead.
+            if let Ok(oid) = checked_id(s, e.get("id").unwrap_or(&Value::Null), C)
+                && !s.doc()?.doc.is_editable(oid)
+            {
+                skipped += 1;
+                locked += 1;
+                continue;
+            }
             let (oid, osi, osp, ostart) = named_end(s, e, C)?;
             if changes.iter().any(|(i, k, _, _)| *i == oid && *k == osi) {
                 continue;
@@ -543,10 +552,7 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     if changes.len() > 1
         && let Some(tol) = shared_edge::together_tolerance(s)
     {
-        let st = s.doc()?;
-        let d = &st.doc;
-        let in_scope = st.editable_in_isolation();
-        let can_follow = |id: NodeId| in_scope(id) && d.node(id).is_some_and(|n| matches!(n.kind, NodeKind::Path { guide: false, .. }));
+        let d = &s.doc()?.doc;
         // The moves kept so far, by cells as large as the tolerance: a point's neighbours lie in
         // the cells around its own.
         let size = tol.max(1e-9);
@@ -562,7 +568,7 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
                 _ => vec![],
             };
             let parts = i > 0
-                && can_follow(cid)
+                && can_follow(s, cid)?
                 && moves.iter().any(|(from, to)| {
                     let (cx, cy) = cell(*from);
                     (cx - 1..=cx + 1)
@@ -594,6 +600,9 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     if too_far > 0 {
         notes.push(format!("{too_far} other end(s) would change by more than 1000000 pt and take no change of their own"));
     }
+    if locked > 0 {
+        notes.push(format!("{locked} other end(s) on a locked or hidden path take no change"));
+    }
     if parted > 0 {
         notes.push(format!("{parted} other end(s) sharing a point with an end that changes follow it instead"));
     }
@@ -601,6 +610,13 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
         r["warning"] = json!(format!("Extend Path: {}.", notes.join("; ")));
     }
     Ok(r)
+}
+
+/// Can Keep Shared Points Together move path `id` along with another: a path, not a guide, that can
+/// be edited in the isolated object (in isolation mode) or anywhere.
+fn can_follow(s: &Session, id: NodeId) -> Result<bool> {
+    let st = s.doc()?;
+    Ok(st.editable_in_isolation()(id) && st.doc.node(id).is_some_and(|n| matches!(n.kind, NodeKind::Path { guide: false, .. })))
 }
 
 /// The most other ends one extend changes with it.
@@ -634,6 +650,7 @@ fn extended_anchor(old: &SubPath, new: &SubPath, at_start: bool, length: f64, ai
 /// Together moves too; the paths' direct selection goes. Each comes with the end it changed (at
 /// the start or not) and by how much, so a key anchor on it follows its point, or goes with it.
 fn set_subpaths(s: &mut Session, label: &str, changes: Vec<(NodeId, usize, SubPath, (bool, f64))>) -> Result<()> {
+    let primary = changes.first().map(|c| c.0);
     let st = s.doc()?;
     let key = st.selection.key_anchor;
     let mut key_to = None;
@@ -663,7 +680,15 @@ fn set_subpaths(s: &mut Session, label: &str, changes: Vec<(NodeId, usize, SubPa
     if paths.is_empty() {
         return Ok(());
     }
-    let shared = shared_edge::shared_points(s, paths.iter().map(|(id, pd)| (*id, pd)))?;
+    // Shared points move with the dragged path and with the ends that could follow: one outside the
+    // isolated object (or a guide) takes its own change but moves no point in it.
+    let mut sources = vec![];
+    for (id, pd) in &paths {
+        if Some(*id) == primary || can_follow(s, *id)? {
+            sources.push((*id, pd));
+        }
+    }
+    let shared = shared_edge::shared_points(s, sources)?;
     s.edit(label, |d, sel| {
         for (id, pd) in paths {
             sel.anchors.remove(&id);

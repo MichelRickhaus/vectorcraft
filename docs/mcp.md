@@ -21322,7 +21322,8 @@ Tools:
   than taking a change of its own; an end whose change would pass 1,000,000 pt takes no change of its own (it may still
   follow a shared point); the status bar says so); with `vary` on (Q during a drag) each one's change is scaled at random by up to `variation` % (0 to 100, 20 by
   default; O and P step it by 5, S draws new amounts), sent as each `also` end's `factor`. A drag away from any end
-  selects with a marquee, as the Selection tool's does (Shift adds or takes away). A click (no drag) away from any end drops the selection, even on
+  selects with a marquee (Shift adds or takes away). The marquee always takes what it touches, whatever the
+  Marquee Selection preference: unlike the Selection tool set to fully enclosed (or to drag direction), it also takes paths it only crosses. A click (no drag) away from any end drops the selection, even on
   artwork: unlike the Selection tool, it does not select what it lands on, so pick paths to add with a marquee (a Shift-click changes nothing).
 - **Measure & Inspect tool** (`measureInspect`): a drag measures distance, angle and offsets, as the Measure tool does
   (`tool.options` reports the last one); hovering a path reads it, as `addon.pathtools.inspect` does. Nothing goes into
