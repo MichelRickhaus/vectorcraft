@@ -1808,6 +1808,26 @@ fn an_end_outside_the_isolated_object_holds_back_no_end_inside_it() {
     );
 }
 
+/// Review: every move of the dragged path, on any of its subpaths, holds back an end sharing its
+/// point, even when the dragged path is outside the isolated object: the shared point follows the
+/// dragged path, so that end follows it too and they stay together.
+#[test]
+fn the_dragged_paths_other_subpath_holds_back_an_end_sharing_its_point() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = id_of(&s.execute("path.create", &json!({"d": "M0 50 L200 50 M0 0 L100 0"})).unwrap());
+    let c = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    s.execute("select.set", &json!({"ids": [c.0]})).unwrap();
+    let g = s.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.isolate", &json!({"id": g})).unwrap();
+    let also = json!([{"id": a.0, "subpath": 1, "end": "end"}, {"id": c.0, "end": "end", "factor": 0.5}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "subpath": 0, "end": "end", "length": -20, "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(1)), "{r}");
+    let end = |id, si: usize| path(&s, id).subpaths[si].anchors.last().unwrap().p;
+    assert!((end(a, 1).x - 80.0).abs() < 1e-6, "{:?}", end(a, 1));
+    assert!(end(c, 0).distance(end(a, 1)) < 1e-6, "they stay together: {:?} {:?}", end(c, 0), end(a, 1));
+}
+
 /// Review: an end on a path locked since it was picked is left out, and the dragged path and the
 /// other ends still change.
 #[test]
