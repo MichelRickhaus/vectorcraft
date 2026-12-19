@@ -283,3 +283,30 @@ fn replace_refuses_after_the_document_went_back() {
     assert!(exists(&app, b) && exists(&app, big), "nothing replaced");
     assert_eq!(app.session.doc().unwrap().history.undo.len(), undo);
 }
+
+/// Review: leaving a symbol unchanged puts back the drawing from before its art was taken out to
+/// edit, so ids the dialog took there may name other art after: OK refuses.
+#[test]
+fn select_refuses_after_leaving_symbol_editing() {
+    let (mut app, [a, _, big]) = app();
+    app.run("symbol.new", json!({"name": "Ell", "ids": [big.0]})).unwrap();
+    app.run("symbol.edit", json!({"name": "Ell"})).unwrap();
+    let d = &app.session.doc().unwrap().doc;
+    let layer = d.symbol_edit.as_ref().unwrap().layer;
+    let mut inside = None;
+    d.node(layer).unwrap().walk(&mut |n| {
+        if n.path_data().is_some() {
+            inside = Some(n.id);
+        }
+    });
+    app.run("select.set", json!({"ids": [inside.unwrap().0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Select Matching Shapes…");
+    let id = host::dialog_id(&app);
+    host::frame(&mut app);
+    app.run("symbol.exitEditing", json!({})).unwrap();
+    app.run("select.set", json!({"ids": [a.0]})).unwrap();
+    assert!(host::confirm(&app, id));
+    host::frame(&mut app);
+    assert_eq!(app.ui.status, "The document went back to an earlier state. Open this dialog again to go on.");
+    assert_eq!(selected(&app), vec![a], "nothing selected by the stale sample");
+}

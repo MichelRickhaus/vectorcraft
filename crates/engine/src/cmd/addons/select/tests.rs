@@ -1588,3 +1588,18 @@ fn step_leaves_out_what_cannot_be_selected() {
     let guide = s.execute("guide.list", &json!({})).unwrap()[0]["id"].as_u64().unwrap();
     assert!(s.execute("addon.select.step", &json!({"ids": [guide, a.0]})).is_err(), "a ruler guide's id is refused");
 }
+
+/// Review: a `pickFrom` so far on that the positions after it can't be counted is an error, not a
+/// run that takes one position for every copy.
+#[test]
+fn pick_from_without_room_to_go_on_is_an_error() {
+    let (mut s, sample, _, group) = three_matches_and_two_members();
+    let run = |s: &mut Session, from: u64| {
+        s.execute(
+            "addon.select.replaceByShape",
+            &json!({"sample": sample.0, "replacement": group.0, "pick": "inOrder", "pickFrom": from, "findOnly": true}),
+        )
+    };
+    assert!(run(&mut s, u64::MAX).is_err());
+    assert!(run(&mut s, u64::MAX - 3).is_ok(), "room for three copies and where the next run goes on");
+}

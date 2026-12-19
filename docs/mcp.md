@@ -22202,7 +22202,8 @@ the copies are selected. With no other path of that shape it is an error. It ret
 order: with the selection one of them, the one after it (after the last, the first again), or before it with
 `direction: "previous"`; otherwise the first (the last for previous). Objects deleted since, hidden or locked, and
 paths made into guides while guides are locked, are left out; with none left it is an error. Only the selection changes. It returns `id`, `index` (1-based, among those left),
-`count` and `bounds` (`[x0, y0, x1, y1]`, the object's geometric bounds). Next Match and Previous Match in Object ›
+`count` and `bounds` (`[x0, y0, x1, y1]`, the object's geometric bounds; `null` for an object without them,
+such as an empty group). Next Match and Previous Match in Object ›
 Plug-ins › Selection Tools are UI commands (`addon.select.nextMatch`, `addon.select.previousMatch`, remote mode only)
 that run it: the first step takes the selection (several objects, as Select Matching Shapes leaves them) as the list,
 which is kept while one of them is selected; each step brings the object to the middle of the active view without
@@ -22227,7 +22228,9 @@ copies on (with none, it is the same error as without `pickFrom`). The desktop's
 says that every group member is used, leaving the matches left as they are. `pickFrom` (whole number, default 0) makes the first copy take the
 member pick that position would take, and the result's `pickNext` is the position after the last copy that took a member
 (`pickFrom` again when none did: with `pick` `whole`, or with `randomOnce` once every member is used): Replace This
-Match passes it on, so one match at a time takes the members as replacing them all at once does. `corners` and
+Match passes it on, so one match at a time takes the members as replacing them all at once does. With one member at a time, a `pickFrom` so
+large that a position for every copy and the next run's `pickNext` would pass 18,446,744,073,709,551,615 is an
+error. `corners` and
 `patterns` (the Scale Corners and Transform Pattern Tiles preferences by default) are taken as given, as a replay
 passes them.
 

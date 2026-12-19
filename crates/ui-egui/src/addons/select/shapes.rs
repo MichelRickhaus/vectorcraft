@@ -168,6 +168,9 @@ fn open_replace_with(app: &mut VectorcraftApp, settings: Option<Map<String, Valu
     fields.set("sample", id(sample));
     fields.set("replacement", id(art));
     fields.set(crate::addons::dialogs::HISTORY_AT_OPEN, FieldValue::Int(i64::try_from(st_restores(app)).unwrap_or(-1)));
+    if let Some(st) = app.session.active() {
+        fields.set(crate::addons::dialogs::SYMBOL_EDIT_AT_OPEN, FieldValue::Int(crate::addons::dialogs::symbol_edit_marker(st)));
+    }
     set_layer(app, &mut fields);
     let shown = replace_rows(Some(app));
     crate::addons::dialogs::open(app, &REPLACE_SPEC, fields, move |fields| {
@@ -203,6 +206,9 @@ fn open_with(app: &mut VectorcraftApp, settings: Option<Map<String, Value>>) -> 
     let mut fields = form::fields_of(&rows(Some(app)), &values);
     fields.set("sample", FieldValue::Int(i64::try_from(sample.0).unwrap_or(-1)));
     fields.set(crate::addons::dialogs::HISTORY_AT_OPEN, FieldValue::Int(i64::try_from(st_restores(app)).unwrap_or(-1)));
+    if let Some(st) = app.session.active() {
+        fields.set(crate::addons::dialogs::SYMBOL_EDIT_AT_OPEN, FieldValue::Int(crate::addons::dialogs::symbol_edit_marker(st)));
+    }
     set_layer(app, &mut fields);
     let shown = rows(Some(app));
     crate::addons::dialogs::open(app, &SPEC, fields, move |fields| {
