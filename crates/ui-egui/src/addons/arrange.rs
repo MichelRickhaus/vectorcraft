@@ -70,7 +70,7 @@ const ATTRIBUTES: [(&str, &str); 7] = [
 
 /// Object › Plug-ins › Arrange Tools.
 pub fn menu() -> Vec<Node> {
-    vec![
+    let mut items = vec![
         c("Arrange in Grid…", GRID),
         c("Offset Objects…", OFFSET),
         cp("Swap Objects", "addon.arrange.swap", json!({})),
@@ -84,9 +84,10 @@ pub fn menu() -> Vec<Node> {
         c("Sort Objects…", SORT),
         c("Add Artboard Guides…", GUIDES),
         c("Mark Bounds of Each…", MARKS),
-        Sep,
-        cp("Zoom to Selection", ZOOM, json!({})),
-    ]
+    ];
+    items.extend(super::pack_fill::menu());
+    items.extend([Sep, cp("Zoom to Selection", ZOOM, json!({}))]);
+    items
 }
 
 static GRID_SPEC: Spec = Spec { command: GRID, params: grid_params, found: None, pin_opening_artboard: false };

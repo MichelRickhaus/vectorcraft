@@ -166,6 +166,9 @@ pub struct NodeExtras {
     /// path's effects draw (a path keeps it in its kind). Read and set with
     /// [`Node::is_clipping_path`] and [`Node::set_clipping_path`]. Files don't write it.
     pub clipping: bool,
+    /// Live fill with copies: the settings its copies were made with; its first child is the
+    /// hidden group of the art they are copies of ([`crate::pack_fill`]).
+    pub pack_fill: Option<Box<crate::pack_fill::PackFillSpec>>,
 }
 
 /// No extras: what [`Node::extras`] gives for a node without any.
@@ -221,6 +224,7 @@ pub(super) static NO_EXTRAS: NodeExtras = NodeExtras {
     embedded_profile: false,
     generated: None,
     clipping: false,
+    pack_fill: None,
 };
 
 /// A node's [`NodeExtras`], if it has any ([`Node::extras`]). Extras that are all unset equal

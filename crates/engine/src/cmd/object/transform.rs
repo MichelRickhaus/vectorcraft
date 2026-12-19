@@ -91,7 +91,7 @@ pub(crate) fn scaling(s: &mut Session, p: &Value) -> Scaling {
 }
 
 /// [`scaling`] without noting the values in the journal.
-pub(super) fn scaling_options(s: &Session, p: &Value) -> Scaling {
+pub(crate) fn scaling_options(s: &Session, p: &Value) -> Scaling {
     let strokes = bool_or(p, "strokes", s.prefs.scale_strokes);
     let corners = bool_or(p, "corners", s.prefs.scale_corners);
     Scaling {
