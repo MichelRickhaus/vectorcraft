@@ -75,7 +75,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Select Matching Shapes",
             ["Object", "Plug-ins", "Selection Tools"],
             None,
-            "{sample?: id (a path or a compound path; default: the one selected), within?: \"document\" (default) | \"artboard\" (the active one: paths on it, as select.allOnArtboard takes it) | \"layer\" (the current layer, or `layer`) | \"selection\" (the selected objects and what is inside them), layer?: layer id (the layer `within: \"layer\"` means; default: the current one), scaling?: true (another size, scaled the same both ways), rotation?: false (turned by any angle, clockwise or counter-clockwise), reversal?: true (drawn the other way round), mirror?: false (mirrored: across any line with rotation, else across a horizontal or vertical one), tolerance?: pt 0..100 (0.1; how far each outline may lie from the other, at the found path's size), sameFill?: false (only paths with the sample's fill colour, compared as select.same.fillColor), sameStroke?: false (only paths with the sample's stroke colour and weight), mode?: \"set\" (default) | \"add\" | \"remove\" (from the selection)} select the paths that draw the same outline as the sample, wherever they are: only the outline counts, not its anchors or start point, and open and closed paths differ (also an open path whose ends touch). A path of several pieces (subpaths) or a compound path (its members' pieces together, at most 64) matches one with as many pieces, open and closed alike, when one move, turn, size and mirror, as allowed, lays every piece of the sample over a piece of its own; a compound path is found as a whole, not its members one by one. Paths inside groups are found; guides are not, and hidden and locked ones are left out, as Select All leaves them out. Only the selection changes → {count (the paths that match, the sample among them when it is within the search scope), selected (how many objects are selected after), sample (its id), skipped (paths and compound paths not compared: more than 64 pieces, or a piece without length)}",
+            "{sample?: id (a path or a compound path; default: the one selected), within?: \"document\" (default) | \"artboard\" (the active one: paths on it, as select.allOnArtboard takes it) | \"layer\" (the current layer, or `layer`) | \"selection\" (the selected objects and what is inside them), layer?: layer id (the layer `within: \"layer\"` means; default: the current one; other scopes do not look at it), scaling?: true (another size, scaled the same both ways), rotation?: false (turned by any angle, clockwise or counter-clockwise), reversal?: true (drawn the other way round), mirror?: false (mirrored: across any line with rotation, else across a horizontal or vertical one), tolerance?: pt 0..100 (0.1; how far each outline may lie from the other, at the found path's size), sameFill?: false (only paths with the sample's fill colour, compared as select.same.fillColor), sameStroke?: false (only paths with the sample's stroke colour and weight), mode?: \"set\" (default) | \"add\" | \"remove\" (from the selection)} select the paths that draw the same outline as the sample, wherever they are: only the outline counts, not its anchors or start point, and open and closed paths differ (also an open path whose ends touch). A path of several pieces (subpaths) or a compound path (its members' pieces together, at most 64) matches one with as many pieces, open and closed alike, when one move, turn, size and mirror, as allowed, lays every piece of the sample over a piece of its own; a compound path is found as a whole, not its members one by one. Paths inside groups are found; guides are not, and hidden and locked ones are left out, as Select All leaves them out. Only the selection changes → {count (the paths that match, the sample among them when it is within the search scope), selected (how many objects are selected after), sample (its id), skipped (paths and compound paths not compared: more than 64 pieces, or a piece without length)}",
             has_doc,
             by_shape
         ),
@@ -247,7 +247,8 @@ fn find(s: &mut Session, p: &Value) -> Result<Value> {
     let symbols = d.symbol_boxes();
     let board =
         st.active_artboard.or(d.opened_artboard).and_then(|id| d.artboards.iter().find(|a| a.id == id)).or(d.artboards.first()).map(|a| a.rect);
-    let layer = layer_param(s, p, cmd)?.or_else(|| st.current_layer());
+    // Only a search within a layer needs one: for another scope `layer` is not looked at.
+    let layer = if within == "layer" { layer_param(s, p, cmd)?.or_else(|| st.current_layer()) } else { None };
     let selected: HashSet<NodeId> = st.selection.objects.iter().copied().collect();
     let inside = |id: NodeId| match within {
         "artboard" => board.is_some_and(|r| d.node(id).is_some_and(|n| on_artboard(n, &symbols, r))),
@@ -534,7 +535,8 @@ fn matching(s: &Session, p: &Value, default_sample: Option<NodeId>, cmd: &str) -
     let symbols = d.symbol_boxes();
     let board =
         st.active_artboard.or(d.opened_artboard).and_then(|id| d.artboards.iter().find(|a| a.id == id)).or(d.artboards.first()).map(|a| a.rect);
-    let layer = layer_param(s, p, cmd)?.or_else(|| st.current_layer());
+    // Only a search within a layer needs one: for another scope `layer` is not looked at.
+    let layer = if within == "layer" { layer_param(s, p, cmd)?.or_else(|| st.current_layer()) } else { None };
     let selected: HashSet<NodeId> = st.selection.objects.iter().copied().collect();
     let inside = |id: NodeId| match within {
         "artboard" => board.is_some_and(|r| d.node(id).is_some_and(|n| on_artboard(n, &symbols, r))),
@@ -778,12 +780,15 @@ fn replace_by_shape(s: &mut Session, p: &Value) -> Result<Value> {
         let mut once: Vec<usize> = (0..count).collect();
         rng.shuffle(&mut once);
         // Each copy takes a position, and the next run goes on after the last: all of them must count.
-        if pick_from.checked_add(places.len() as u64).is_none() {
+        // With each member used once already, no copy takes one.
+        let used_up_already = pick == "randomOnce" && pick_from >= count as u64;
+        if !used_up_already && pick_from.checked_add(places.len() as u64).is_none() {
             return Err(bad(C, "`pickFrom` leaves no room to count the positions after it"));
         }
         let count_u64 = count as u64;
         for (j, (id, fit)) in places.iter().enumerate() {
-            let k = pick_from + j as u64;
+            // Only saturates when every member is used already, and then no copy takes a position.
+            let k = pick_from.saturating_add(j as u64);
             // Children run bottom first; "in order" starts at the top member.
             let i = match pick {
                 "inOrder" => Some(count - 1 - (k % count_u64) as usize),

@@ -310,3 +310,30 @@ fn select_refuses_after_leaving_symbol_editing() {
     assert_eq!(app.ui.status, "The document went back to an earlier state. Open this dialog again to go on.");
     assert_eq!(selected(&app), vec![a], "nothing selected by the stale sample");
 }
+
+/// Review: going from editing one symbol straight to editing another leaves the first, which can
+/// put back the drawing from before; the second's editing layer may even take the first's id.
+/// OK refuses.
+#[test]
+fn select_refuses_after_switching_to_another_symbol() {
+    let (mut app, [_, b, big]) = app();
+    app.run("symbol.new", json!({"name": "First", "ids": [big.0]})).unwrap();
+    app.run("symbol.new", json!({"name": "Second", "ids": [b.0]})).unwrap();
+    app.run("symbol.edit", json!({"name": "First"})).unwrap();
+    let d = &app.session.doc().unwrap().doc;
+    let layer = d.symbol_edit.as_ref().unwrap().layer;
+    let mut inside = None;
+    d.node(layer).unwrap().walk(&mut |n| {
+        if n.path_data().is_some() {
+            inside = Some(n.id);
+        }
+    });
+    app.run("select.set", json!({"ids": [inside.unwrap().0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Select Matching Shapes…");
+    let id = host::dialog_id(&app);
+    host::frame(&mut app);
+    app.run("symbol.edit", json!({"name": "Second"})).unwrap();
+    assert!(host::confirm(&app, id));
+    host::frame(&mut app);
+    assert_eq!(app.ui.status, "The document went back to an earlier state. Open this dialog again to go on.");
+}

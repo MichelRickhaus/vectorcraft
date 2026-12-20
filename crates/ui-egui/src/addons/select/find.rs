@@ -157,6 +157,7 @@ pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     let opening = json!({"within": "document", "kind": "any", "closed": "either", "blend": "any", "name": "", "effects": "either", "clipped": "either", "mode": "set"});
     let mut fields = form::fields_of(&rows(Some(app)), opening.as_object().ok_or("no defaults")?);
     super::shapes::set_layer(app, &mut fields);
+    crate::addons::dialogs::hold_opening_state(app, &mut fields);
     let shown = rows(Some(app));
     crate::addons::dialogs::open(app, &SPEC, fields, move |fields| {
         ParamDialog::new(COMMAND, tl!("Find Objects"), Cow::Owned(shown.clone())).previews(true).values(Bind::bound(fields))

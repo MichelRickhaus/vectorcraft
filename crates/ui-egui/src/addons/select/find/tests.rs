@@ -78,3 +78,31 @@ fn current_layer_is_the_one_current_when_the_dialog_opened() {
     host::frame(&mut app);
     assert_eq!(selected(&app), vec![a], "OK keeps what the preview showed");
 }
+
+/// Review: the layer Current Layer means is the one current when the dialog opened; after the
+/// document went back to an earlier state its id may name another layer, so OK refuses. Another
+/// scope needs no layer and still runs.
+#[test]
+fn current_layer_refuses_after_the_document_went_back() {
+    let mut app = crate::testing::windowed(VectorcraftApp::new(Session::new(), Default::default()));
+    app.run("file.new", json!({"width": 400, "height": 300})).unwrap();
+    let a = NodeId(app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 10, "height": 10})).unwrap()["id"].as_u64().unwrap());
+    app.run("select.none", json!({})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Find Objects…");
+    let d = host::dialog_id(&app);
+    host::set(&app, d, "within", json!("layer"));
+    host::frame(&mut app);
+    app.session.doc_mut().unwrap().history_restores += 1;
+    assert!(host::confirm(&app, d));
+    host::frame(&mut app);
+    assert_eq!(app.ui.status, "The document went back to an earlier state. Open this dialog again to go on.");
+
+    app.run("select.none", json!({})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Find Objects…");
+    let d = host::dialog_id(&app);
+    host::frame(&mut app);
+    app.session.doc_mut().unwrap().history_restores += 1;
+    assert!(host::confirm(&app, d));
+    host::frame(&mut app);
+    assert_eq!(selected(&app), vec![a], "Whole Document still runs");
+}

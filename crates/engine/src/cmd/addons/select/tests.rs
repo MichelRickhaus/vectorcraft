@@ -1603,3 +1603,34 @@ fn pick_from_without_room_to_go_on_is_an_error() {
     assert!(run(&mut s, u64::MAX).is_err());
     assert!(run(&mut s, u64::MAX - 3).is_ok(), "room for three copies and where the next run goes on");
 }
+
+/// Review: with every member used once, even at the last position, nothing changes and the result
+/// says so: no copy takes a position, so there is no position to run out of.
+#[test]
+fn random_once_used_up_at_the_last_position_changes_nothing() {
+    let (mut s, sample, _, group) = three_matches_and_two_members();
+    let p = json!({"sample": sample.0, "replacement": group.0, "pick": "randomOnce", "pickFrom": u64::MAX});
+    let r = s.execute("addon.select.replaceByShape", &p).unwrap();
+    assert_eq!((r["count"].clone(), r["pickNext"].clone()), (json!(0), json!(u64::MAX)), "{r}");
+    s.execute("select.set", &json!({"ids": [group.0]})).unwrap();
+    let p = json!({"sample": sample.0, "replacement": group.0, "pick": "randomOnce", "pickFrom": u64::MAX, "findOnly": true});
+    s.execute("addon.select.replaceByShape", &p).unwrap();
+    assert!(s.doc().unwrap().selection.objects.is_empty());
+}
+
+/// Review: `layer` counts only for `within: "layer"`; for another scope a layer that is gone is
+/// not an error.
+#[test]
+fn layer_counts_only_within_a_layer() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let a = rect(&mut s, 10.0, 10.0, 20.0, 20.0);
+    let gone = 999_999;
+    for (c, p) in [
+        ("addon.select.find", json!({"within": "document", "layer": gone})),
+        ("addon.select.byShape", json!({"sample": a.0, "within": "document", "layer": gone})),
+    ] {
+        s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"));
+    }
+    assert!(s.execute("addon.select.find", &json!({"within": "layer", "layer": gone})).is_err());
+}

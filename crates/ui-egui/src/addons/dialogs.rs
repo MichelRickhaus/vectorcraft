@@ -5,7 +5,7 @@
 use std::mem;
 
 use craft::ui::dialog::{DialogId, DialogResult, StackDialog};
-use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, ParamDialog};
+use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDialog, ParamDialog};
 use egui::Context;
 use serde_json::{Value, json};
 
@@ -38,12 +38,14 @@ impl Spec {
         // drawing from before.
         let went_back = |st: &vectorcraft_engine::DocState| {
             fields.int(HISTORY_AT_OPEN).is_some_and(|at| i64::try_from(st.history_restores).ok() != Some(at))
-                || fields.int(SYMBOL_EDIT_AT_OPEN).is_some_and(|at| symbol_edit_marker(st) != at)
+                || fields.text(SYMBOL_EDIT_AT_OPEN).is_some_and(|at| symbol_edit_marker(st) != at)
         };
-        if app.session.active().is_some_and(went_back) {
+        let mut params = (self.params)(fields);
+        // Find Objects holds only the opening layer, which only Current Layer passes.
+        let holds_ids = self.command != super::select::find::COMMAND || params.get("layer").is_some();
+        if holds_ids && app.session.active().is_some_and(went_back) {
             return Err(tl!("The document went back to an earlier state. Open this dialog again to go on.").to_owned());
         }
-        let mut params = (self.params)(fields);
         if let Some(p) = params.as_object_mut() {
             p.remove(HISTORY_AT_OPEN);
             p.remove(SYMBOL_EDIT_AT_OPEN);
@@ -60,9 +62,19 @@ pub(crate) const HISTORY_AT_OPEN: &str = "historyAtOpen";
 /// The dialog field holding [`symbol_edit_marker`] when a dialog holding object ids opened.
 pub(crate) const SYMBOL_EDIT_AT_OPEN: &str = "symbolEditAtOpen";
 
-/// Which symbol editing `st` is in: its editing layer's id, or -1 outside symbol editing.
-pub(crate) fn symbol_edit_marker(st: &vectorcraft_engine::DocState) -> i64 {
-    st.doc.symbol_edit.as_ref().map_or(-1, |e| i64::try_from(e.layer.0).unwrap_or(-1))
+/// Which symbol editing `st` is in: the symbol's name and its editing layer's id (another symbol's
+/// editing layer may take the same id), or `-` outside symbol editing.
+fn symbol_edit_marker(st: &vectorcraft_engine::DocState) -> String {
+    st.doc.symbol_edit.as_ref().map_or_else(|| "-".to_owned(), |e| format!("{}\u{1f}{}", e.layer.0, e.symbol))
+}
+
+/// Keeps in `fields` what [`Spec::params`] checks before a dialog that holds object ids from when
+/// it opened runs: the document's history restores and its symbol editing now.
+pub(crate) fn hold_opening_state(app: &VectorcraftApp, fields: &mut DialogFields) {
+    if let Some(st) = app.session.active() {
+        fields.set(HISTORY_AT_OPEN, FieldValue::Int(i64::try_from(st.history_restores).unwrap_or(-1)));
+        fields.set(SYMBOL_EDIT_AT_OPEN, FieldValue::Text(symbol_edit_marker(st)));
+    }
 }
 
 /// The add-on dialog open now and the live preview it drives; one at a time, since a preview owns the document.

@@ -22210,8 +22210,10 @@ which is kept while one of them is selected; each step brings the object to the 
 changing the zoom and puts "Match n of N" in the status bar.
 
 `addon.select.byShape`, `addon.select.replaceByShape` and `addon.select.find` take `layer` (a layer id): the layer
-`within: "layer"` means, the current one by default. Their desktop dialogs pass the layer that was current when they
-opened, so every preview and OK search the same layer.
+`within: "layer"` means, the current one by default; other scopes do not look at it. Their desktop dialogs pass the layer that was current when they
+opened, so every preview and OK search the same layer, and only with Current Layer. After the document went
+back to an earlier state (Undo, Redo, a history state) or symbol editing was entered or left, that layer id may
+name another layer, so their Preview and OK refuse until the dialog is opened again.
 
 `addon.select.replaceByShape` leaves alone a match that holds the sample or the replacement (removing it would remove
 them) and clipping paths (art in a clipping path's place would clip, not show). With `placeAt` `anchors`, copies
@@ -22223,7 +22225,7 @@ comes from the segment's next control point (the other handle, else the other an
 across the line halving the two directions, as before. `findOnly`
 selects the paths the same plan puts copies on. With `randomOnce`, once every member has been used (from `pickFrom`),
 nothing changes and the result has `count` 0 and the selection stays (with `findOnly`, nothing is
-selected, as no path would get a copy), as long as the paths found have points to put
+selected, as no path would get a copy), at any `pickFrom`, as long as the paths found have points to put
 copies on (with none, it is the same error as without `pickFrom`). The desktop's Replace This Match then stops and
 says that every group member is used, leaving the matches left as they are. `pickFrom` (whole number, default 0) makes the first copy take the
 member pick that position would take, and the result's `pickNext` is the position after the last copy that took a member
