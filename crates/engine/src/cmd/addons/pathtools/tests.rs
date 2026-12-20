@@ -1828,6 +1828,37 @@ fn the_dragged_paths_other_subpath_holds_back_an_end_sharing_its_point() {
     assert!(end(c, 0).distance(end(a, 1)) < 1e-6, "they stay together: {:?} {:?}", end(c, 0), end(a, 1));
 }
 
+/// Review: the order of `also` doesn't matter: an end sharing a point with the dragged path's other
+/// subpath follows that subpath whether it comes before it in the list or after, with the dragged
+/// path inside the isolated object or outside it.
+#[test]
+fn an_end_sharing_the_dragged_paths_point_follows_it_in_either_order() {
+    for outside in [false, true] {
+        for e_first in [false, true] {
+            let mut s = session();
+            s.set_tool_options(
+                Some(vectorcraft_tools::addons::shared_edge::ID),
+                &serde_json::Map::from_iter([("together".to_string(), json!(true))]),
+            );
+            let d = id_of(&s.execute("path.create", &json!({"d": "M0 50 L200 50 M0 0 L100 0"})).unwrap());
+            let e = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+            if outside {
+                s.execute("select.set", &json!({"ids": [e.0]})).unwrap();
+                let g = s.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+                s.execute("object.isolate", &json!({"id": g})).unwrap();
+            }
+            let (d1, e1) = (json!({"id": d.0, "subpath": 1, "end": "end"}), json!({"id": e.0, "end": "end", "factor": 0.5}));
+            let also = if e_first { json!([e1, d1]) } else { json!([d1, e1]) };
+            let r = s.execute("addon.pathtools.extend", &json!({"id": d.0, "subpath": 0, "end": "end", "length": -20, "also": also})).unwrap();
+            let case = format!("outside {outside}, E first {e_first}: {r}");
+            assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(1)), "{case}");
+            let end = |id, si: usize| path(&s, id).subpaths[si].anchors.last().unwrap().p;
+            assert!((end(d, 1).x - 80.0).abs() < 1e-6, "{case}: {:?}", end(d, 1));
+            assert!(end(e, 0).distance(end(d, 1)) < 1e-6, "{case}: they stay together: {:?} {:?}", end(e, 0), end(d, 1));
+        }
+    }
+}
+
 /// Review: an end on a path locked since it was picked is left out, and the dragged path and the
 /// other ends still change.
 #[test]

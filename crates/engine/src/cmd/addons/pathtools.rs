@@ -558,35 +558,48 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
         let size = tol.max(1e-9);
         let cell = |p: Point| ((p.x / size).floor() as i64, (p.y / size).floor() as i64);
         let mut taken: std::collections::HashMap<(i64, i64), Vec<(Point, Point)>> = std::collections::HashMap::new();
-        let mut kept = Vec::with_capacity(changes.len());
-        for (i, (cid, csi, n, end)) in changes.into_iter().enumerate() {
-            let old = d.node(cid).and_then(|x| x.path_data()).and_then(|pd| pd.subpaths.get(csi));
-            let moves: Vec<(Point, Point)> = match old {
+        // How the anchors of subpath `csi` of path `cid` move when it becomes `n`; none when their
+        // number changes, as then shared points don't follow it.
+        let moves_of = |cid: NodeId, csi: usize, n: &SubPath| -> Vec<(Point, Point)> {
+            match d.node(cid).and_then(|x| x.path_data()).and_then(|pd| pd.subpaths.get(csi)) {
                 Some(o) if o.anchors.len() == n.anchors.len() => {
                     o.anchors.iter().zip(&n.anchors).filter(|(x, y)| x.p != y.p).map(|(x, y)| (x.p, y.p)).collect()
                 }
                 _ => vec![],
-            };
-            let parts = i > 0
-                && can_follow(s, cid)?
-                && moves.iter().any(|(from, to)| {
+            }
+        };
+        // The dragged path's moves, on every subpath, come first, so an end sharing a point with
+        // one of them follows it wherever it comes in `also`; the dragged path itself is never left
+        // out.
+        for (cid, csi, n, _) in changes.iter().filter(|c| c.0 == id) {
+            for m in moves_of(*cid, *csi, n) {
+                taken.entry(cell(m.0)).or_default().push(m);
+            }
+        }
+        let mut kept = Vec::with_capacity(changes.len());
+        for (cid, csi, n, end) in changes {
+            if cid != id {
+                let moves = moves_of(cid, csi, &n);
+                // Only an end that can follow is left out: one that can't (a guide, or outside the
+                // isolated object) moves no shared point, so it neither follows nor holds back others.
+                if !can_follow(s, cid)? {
+                    kept.push((cid, csi, n, end));
+                    continue;
+                }
+                let parts = moves.iter().any(|(from, to)| {
                     let (cx, cy) = cell(*from);
                     (cx - 1..=cx + 1)
                         .flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y)))
                         .any(|c| taken.get(&c).is_some_and(|v| v.iter().any(|(f, t)| f.distance(*from) <= tol && t.distance(*to) > tol)))
                 });
-            if parts {
-                if old.is_some_and(|o| *o != n) {
-                    changed -= 1;
+                if parts {
+                    if d.node(cid).and_then(|x| x.path_data()).and_then(|pd| pd.subpaths.get(csi)).is_some_and(|o| *o != n) {
+                        changed -= 1;
+                    }
+                    skipped += 1;
+                    parted += 1;
+                    continue;
                 }
-                skipped += 1;
-                parted += 1;
-                continue;
-            }
-            // Only moves that shared points follow can part others: the dragged path's, on any of
-            // its subpaths, and those of ends that can follow. An end that can't follow moves no
-            // shared point, so it holds back no other end either.
-            if cid == id || can_follow(s, cid)? {
                 for m in moves {
                     taken.entry(cell(m.0)).or_default().push(m);
                 }
