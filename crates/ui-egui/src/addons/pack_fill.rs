@@ -30,6 +30,9 @@ pub(crate) static EXTRAS: Extras = Extras { act, done };
 /// The New Seed button's action.
 const NEW_SEED: &str = "newSeed";
 
+/// The field (not shown) holding the id of the fill the dialog opened on.
+const FILL: &str = "fill";
+
 /// Where the values OK last used are kept for the next open.
 const LAST_USED: SaveKey = SaveKey::new("vectorcraft.addon.packFill");
 
@@ -105,6 +108,10 @@ fn params(f: &DialogFields) -> Value {
     if on("opacityOn") {
         p["opacity"] = json!([f.number("opacityMin").unwrap_or(0.0), f.number("opacityMax").unwrap_or(100.0)]);
     }
+    // Opened on a fill: that fill changes, whatever is selected by then.
+    if let Some(fill) = f.int(FILL) {
+        p["id"] = json!(fill);
+    }
     p
 }
 
@@ -165,7 +172,7 @@ fn done(app: &mut VectorcraftApp, fields: &DialogFields, answer: &Value) {
 pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let fill = match st.selection.objects[..] {
-        [id] => st.doc.node(id).and_then(|n| n.pack_fill()).map(|f| f.params.clone()),
+        [id] => st.doc.node(id).and_then(|n| n.pack_fill()).map(|f| (id, f.params.clone())),
         _ => None,
     };
     if st.selection.objects.len() < 2 && fill.is_none() {
@@ -177,12 +184,15 @@ pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
         "opacityOn": false, "opacityMin": 40.0, "opacityMax": 100.0, "clip": false,
         "scaleStrokes": app.session.prefs.scale_strokes,
     });
-    if let Some(kept) = &fill {
+    if let Some((_, kept)) = &fill {
         // A fill keeps only the settings it was given: the others are the command's defaults.
         defaults["copies"] = json!(1);
         fields_of_fill(kept, &mut defaults);
     }
     let mut fields = crate::dialogs::form::fields_of(&rows(), defaults.as_object().ok_or("no defaults")?);
+    if let Some((id, _)) = &fill {
+        fields.set(FILL, FieldValue::Int(id.0 as i64));
+    }
     // A new fill starts from the values OK last used; a fill being changed from its own.
     let saved = app.ui_ctx.as_ref().and_then(|ctx| saved_value::<Option<DialogFields>>(ctx, &LAST_USED));
     if let (None, Some(saved)) = (&fill, saved) {

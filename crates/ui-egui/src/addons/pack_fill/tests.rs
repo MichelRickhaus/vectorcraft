@@ -184,3 +184,24 @@ fn a_fill_opens_on_the_settings_it_left_to_the_command() {
     host::frame(&mut app);
     assert_eq!(host::read(&app, dlg, |f| f.int("copies")), Some(1));
 }
+
+/// Opened on a fill, the dialog changes that fill, even when another one is selected before OK.
+#[test]
+fn the_dialog_changes_the_fill_it_opened_on() {
+    let (mut app, shape, _) = app();
+    let a = id(&app.run("addon.packFill.make", json!({"copies": 12})).unwrap());
+    let other = id(&app.run("shape.rectangle", json!({"x": 250, "y": 150, "width": 100, "height": 100})).unwrap());
+    let dot = id(&app.run("shape.ellipse", json!({"x": 380, "y": 280, "width": 6, "height": 6})).unwrap());
+    app.run("select.set", json!({"ids": [other.0, dot.0]})).unwrap();
+    let b = id(&app.run("addon.packFill.make", json!({"container": other.0, "copies": 3})).unwrap());
+    app.run("select.set", json!({"ids": [a.0]})).unwrap();
+    host::open_item(&mut app, "Arrange Tools", "Fill Shape with Copies…");
+    let dlg = host::dialog_id(&app);
+    host::frame(&mut app);
+    host::set(&app, dlg, "copies", json!(7));
+    host::frame(&mut app);
+    app.session.execute("select.set", &json!({"ids": [b.0]})).unwrap();
+    assert!(host::confirm(&app, dlg));
+    host::frame(&mut app);
+    assert_eq!((copies(&app, shape), copies(&app, other)), (Some(7), Some(3)), "the fill the dialog opened on changed, the other one not");
+}
