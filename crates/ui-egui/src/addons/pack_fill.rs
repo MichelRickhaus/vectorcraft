@@ -1,7 +1,8 @@
 //! Fill Shape with Copies in the interface: its items in Object › Plug-ins › Arrange Tools and its
 //! dialog, which previews the fill on the canvas, says how many copies fit and runs
 //! `addon.packFill.make` on OK. It opens on the settings last used; with a fill selected, on that
-//! fill's settings, and OK changes them. New Seed draws another arrangement.
+//! fill's settings, and Preview and OK change that fill (`addon.packFill.edit`, naming it) whatever
+//! is selected by then. New Seed draws another arrangement.
 
 use std::borrow::Cow;
 
@@ -22,7 +23,11 @@ use crate::menus::c;
 /// The dialog's key and the command its OK runs.
 pub const COMMAND: &str = "addon.packFill.make";
 
+/// The command OK runs when the dialog opened on a fill: it changes that fill whatever is selected by then.
+pub const EDIT: &str = "addon.packFill.edit";
+
 static SPEC: Spec = Spec { command: COMMAND, params, found: Some(found), pin_opening_artboard: false };
+static EDIT_SPEC: Spec = Spec { command: EDIT, params, found: Some(found), pin_opening_artboard: false };
 
 /// The New Seed button and keeping the values OK used.
 pub(crate) static EXTRAS: Extras = Extras { act, done };
@@ -200,7 +205,8 @@ pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
             fields.set(key, value.clone());
         }
     }
-    super::dialogs::open(app, &SPEC, fields, |fields| {
+    let spec = if fill.is_some() { &EDIT_SPEC } else { &SPEC };
+    super::dialogs::open(app, spec, fields, |fields| {
         ParamDialog::new(COMMAND, tl!("Fill Shape with Copies"), Cow::Owned(rows()))
             .previews(true)
             .extra_buttons(vec![(NEW_SEED.to_string(), FooterButton::new(tl!("New Seed"), DialogRole::Other).stays_open(true))])

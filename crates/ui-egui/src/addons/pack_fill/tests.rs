@@ -205,3 +205,28 @@ fn the_dialog_changes_the_fill_it_opened_on() {
     host::frame(&mut app);
     assert_eq!((copies(&app, shape), copies(&app, other)), (Some(7), Some(3)), "the fill the dialog opened on changed, the other one not");
 }
+
+/// Opened on a fill, the dialog changes that fill when nothing or an ordinary object is selected
+/// before OK.
+#[test]
+fn the_dialog_changes_its_fill_with_nothing_or_other_art_selected() {
+    for select_other in [false, true] {
+        let (mut app, shape, _) = app();
+        let a = id(&app.run("addon.packFill.make", json!({"copies": 12})).unwrap());
+        let other = id(&app.run("shape.rectangle", json!({"x": 250, "y": 150, "width": 40, "height": 40})).unwrap());
+        app.run("select.set", json!({"ids": [a.0]})).unwrap();
+        host::open_item(&mut app, "Arrange Tools", "Fill Shape with Copies…");
+        let dlg = host::dialog_id(&app);
+        host::frame(&mut app);
+        host::set(&app, dlg, "copies", json!(7));
+        host::frame(&mut app);
+        let ids: Vec<u64> = if select_other { vec![other.0] } else { vec![] };
+        app.session.execute("select.set", &json!({ "ids": ids })).unwrap();
+        host::set(&app, dlg, "copies", json!(6));
+        host::frame(&mut app);
+        assert_eq!(copies(&app, shape), Some(6), "the preview follows on the fill (other art selected: {select_other})");
+        assert!(host::confirm(&app, dlg));
+        host::frame(&mut app);
+        assert_eq!(copies(&app, shape), Some(6), "OK changed the fill (other art selected: {select_other}); status: {}", app.ui.status);
+    }
+}

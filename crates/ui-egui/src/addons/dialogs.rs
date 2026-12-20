@@ -51,7 +51,7 @@ pub(crate) struct Extras {
 /// The extras of the dialog of `command`, if it has any.
 fn extras(command: &str) -> Option<&'static Extras> {
     match command {
-        super::pack_fill::COMMAND => Some(&super::pack_fill::EXTRAS),
+        super::pack_fill::COMMAND | super::pack_fill::EDIT => Some(&super::pack_fill::EXTRAS),
         _ => None,
     }
 }

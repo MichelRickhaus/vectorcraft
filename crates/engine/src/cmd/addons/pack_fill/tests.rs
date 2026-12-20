@@ -515,16 +515,22 @@ fn an_id_inside_a_given_fill_that_is_not_a_fill_is_refused() {
     assert!(s.doc().unwrap().doc.node(g).unwrap().pack_fill().is_some(), "the fill is as it was");
 }
 
-/// Make with a fill named changes that fill, whatever is selected; a fill that is gone is refused.
+/// Edit with a fill named changes that fill whatever is selected: another fill, nothing or other
+/// art. A fill that is gone is refused. Make takes no fill to change.
 #[test]
-fn make_with_a_named_fill_changes_that_fill() {
+fn edit_with_a_named_fill_changes_that_fill_whatever_is_selected() {
     let (mut s, a, b) = two_fills();
+    let art = id(&s.execute("shape.rectangle", &json!({"x": 500, "y": 300, "width": 20, "height": 20})).unwrap());
+    for (selected, copies) in [(vec![b.0], 5), (vec![], 6), (vec![art.0], 7)] {
+        s.execute("select.set", &json!({ "ids": selected })).unwrap();
+        s.execute("addon.packFill.edit", &json!({"id": a.0, "copies": copies})).unwrap();
+        assert_eq!((copy_count(&s, a), copy_count(&s, b)), (copies, 3));
+    }
     s.execute("select.set", &json!({"ids": [b.0]})).unwrap();
-    s.execute("addon.packFill.make", &json!({"id": a.0, "copies": 5})).unwrap();
-    assert_eq!((copy_count(&s, a), copy_count(&s, b)), (5, 3));
+    assert!(s.execute("addon.packFill.make", &json!({"id": a.0, "copies": 4})).is_err(), "make takes no `id`");
     s.execute("select.set", &json!({"ids": [a.0]})).unwrap();
     s.execute("edit.clear", &json!({})).unwrap();
     s.execute("select.set", &json!({"ids": [b.0]})).unwrap();
-    assert!(s.execute("addon.packFill.make", &json!({"id": a.0, "copies": 4})).is_err());
+    assert!(s.execute("addon.packFill.edit", &json!({"id": a.0, "copies": 4})).is_err());
     assert_eq!(copy_count(&s, b), 3, "the selected fill is left alone");
 }

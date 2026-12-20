@@ -47,7 +47,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec {
             params: concat!(
-                "{id?: a live fill to change instead (as addon.packFill.edit; whatever is selected), container?: id (the shape to fill: a closed path or compound path, one of the selected objects; default: the selected one with the largest bounding box), ",
+                "{container?: id (the shape to fill: a closed path or compound path, one of the selected objects; default: the selected one with the largest bounding box), ",
                 settings!(),
                 "} fill the shape with copies of every other selected object (each a piece; a group is one piece; an object inside another selected one counts with that one only), drawn at random from the seed, nudged apart for even gaps, each with its own size, turn and opacity when asked. The result is a live fill in the shape's place, selected: one group of the pieces (hidden, its first child), the shape and the copies, which keeps the settings (addon.packFill.edit changes them). One undo step → {id, placed (copies made), asked (copies asked for)}"
             ),
@@ -371,10 +371,6 @@ fn copy_scaling(s: &mut Session, set: &Settings, p: &Value, pieces: &[NodeId], c
 
 fn make(s: &mut Session, p: &Value) -> Result<Value> {
     const C: &str = MAKE;
-    // A fill named: change it (the dialog names the one it opened on).
-    if p.get("id").is_some_and(|v| !v.is_null()) {
-        return edit(s, p);
-    }
     // One live fill selected: change it.
     if let [fill] = selected_fills(s)[..]
         && selected_roots(s)?.len() == 1
