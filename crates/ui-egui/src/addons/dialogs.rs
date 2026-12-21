@@ -62,10 +62,16 @@ pub(crate) const HISTORY_AT_OPEN: &str = "historyAtOpen";
 /// The dialog field holding [`symbol_edit_marker`] when a dialog holding object ids opened.
 pub(crate) const SYMBOL_EDIT_AT_OPEN: &str = "symbolEditAtOpen";
 
-/// Which symbol editing `st` is in: the symbol's name and its editing layer's id (another symbol's
-/// editing layer may take the same id), or `-` outside symbol editing.
+/// Which symbol editing `st` is in, or `-` outside symbol editing: its editing layer's id, the
+/// symbol's name, and the instance it was entered from with that instance's transform. Leaving a
+/// symbol unchanged puts back the id counter, so editing another symbol, or the same one from
+/// another instance, may give a layer and art with the same ids; editing it again the same way
+/// gives the same art.
 fn symbol_edit_marker(st: &vectorcraft_engine::DocState) -> String {
-    st.doc.symbol_edit.as_ref().map_or_else(|| "-".to_owned(), |e| format!("{}\u{1f}{}", e.layer.0, e.symbol))
+    st.doc
+        .symbol_edit
+        .as_ref()
+        .map_or_else(|| "-".to_owned(), |e| format!("{}\u{1f}{}\u{1f}{:?}\u{1f}{:?}", e.layer.0, e.symbol, e.instance.map(|i| i.0), e.xf.as_coeffs()))
 }
 
 /// Keeps in `fields` what [`Spec::params`] checks before a dialog that holds object ids from when

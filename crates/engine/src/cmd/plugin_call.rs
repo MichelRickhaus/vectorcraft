@@ -805,6 +805,7 @@ mod tests {
             "prefs.set",
             "addon.select.shapeSearches",
             "addon.select.replaceByShape",
+            "addon.select.byShape",
             "stroke.arrowheads.list",
         ] {
             let Some(spec) = crate::cmd::find_command(id) else { panic!("no command {id}") };

@@ -337,3 +337,30 @@ fn select_refuses_after_switching_to_another_symbol() {
     host::frame(&mut app);
     assert_eq!(app.ui.status, "The document went back to an earlier state. Open this dialog again to go on.");
 }
+
+/// Review: leaving a symbol unchanged and editing it again from another instance gives art with
+/// the same ids, layer and symbol name, laid out for that instance: OK refuses.
+#[test]
+fn select_refuses_after_editing_the_symbol_again_from_another_instance() {
+    let (mut app, [_, _, big]) = app();
+    let first = app.run("symbol.new", json!({"name": "Ell", "ids": [big.0]})).unwrap()["id"].as_u64().unwrap();
+    let second = app.run("symbol.place", json!({"name": "Ell", "x": 320, "y": 220})).unwrap()["id"].as_u64().unwrap();
+    app.run("symbol.edit", json!({"id": first})).unwrap();
+    let d = &app.session.doc().unwrap().doc;
+    let layer = d.symbol_edit.as_ref().unwrap().layer;
+    let mut inside = None;
+    d.node(layer).unwrap().walk(&mut |n| {
+        if n.path_data().is_some() {
+            inside = Some(n.id);
+        }
+    });
+    app.run("select.set", json!({"ids": [inside.unwrap().0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Select Matching Shapes…");
+    let id = host::dialog_id(&app);
+    host::frame(&mut app);
+    app.run("symbol.exitEditing", json!({})).unwrap();
+    app.run("symbol.edit", json!({"id": second})).unwrap();
+    assert!(host::confirm(&app, id));
+    host::frame(&mut app);
+    assert_eq!(app.ui.status, "The document went back to an earlier state. Open this dialog again to go on.");
+}

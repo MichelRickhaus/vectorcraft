@@ -22164,7 +22164,8 @@ over a piece of its own. A compound path is found as a whole, not its members on
 found; guides are not, and hidden and locked ones are left out as Select All leaves them out. `skipped` counts the paths
 and compound paths not compared: more than 64 pieces, or a piece without length. Only the selection changes, not the document. It returns `count` (the matches; the sample counts only when it is within the search scope, so a sample outside
 the selection searched with `within: "selection"` is not among them),
-`selected`, `sample` and `skipped`.
+`selected`, `sample` and `skipped`. Plug-ins may not call it: a search compares every path in the drawing with the sample, and a call
+can't be stopped part way.
 
 ```json
 {"name":"run_command","arguments":{"command":"addon.select.byShape","params":{"rotation":true,"tolerance":0.2}}}
@@ -22174,7 +22175,7 @@ the selection searched with `within: "selection"` is not among them),
 pick?, seed?, keepPaint?, keepTransparency?, scale?, angle?, placeAt?, only?, findOnly?, scaleStrokes?}` (Replace Matching Shapes…) puts a copy of the replacement art on each other path that draws the sample's
 shape, found as `addon.select.byShape` finds them (same options). Each copy is laid over its path as the sample is laid
 over that path: moved, and turned, scaled or mirrored as the options allow, so art drawn on the sample lands the same
-way on every match. The replacement may not be a ruler guide or a layer. Plug-ins may not call it; they may call `addon.select.byShape`. With neither id given, the two selected objects are the sample (the lower, a path or a compound path) and
+way on every match. The replacement may not be a ruler guide or a layer. Plug-ins may not call it. With neither id given, the two selected objects are the sample (the lower, a path or a compound path) and
 the replacement (the upper). Each copy takes its path's place in the stacking order; `keep` (off) keeps the paths
 found under their copies. `pick` (default `whole`: the replacement as it is) puts one member of a replacement group on
 each path instead, moved so its centre is where the group's centre was: `inOrder` uses the members in turn from the top
