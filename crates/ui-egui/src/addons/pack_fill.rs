@@ -175,6 +175,10 @@ fn done(app: &mut VectorcraftApp, fields: &DialogFields, answer: &Value) {
 
 /// Opens the dialog; the fill previews on the canvas while it is open.
 pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
+    app.session.active().ok_or("no document")?;
+    // A reopened dialog reads the selection and the fill after the open dialog's preview is rolled
+    // back, not the previewed fill (which the rollback removes) or its previewed settings.
+    super::dialogs::close_open(app);
     let st = app.session.active().ok_or("no document")?;
     let fill = match st.selection.objects[..] {
         [id] => st.doc.node(id).and_then(|n| n.pack_fill()).map(|f| (id, f.params.clone())),

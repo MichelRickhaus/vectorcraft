@@ -230,3 +230,38 @@ fn the_dialog_changes_its_fill_with_nothing_or_other_art_selected() {
         assert_eq!(copies(&app, shape), Some(6), "OK changed the fill (other art selected: {select_other}); status: {}", app.ui.status);
     }
 }
+
+/// Reopened while a new fill previews, the dialog opens on the shape and art again (not on the
+/// previewed fill, which the reopening rolls back) and makes the fill on OK.
+#[test]
+fn reopened_during_a_new_fills_preview_it_makes_the_fill() {
+    let (mut app, shape, _) = app();
+    app.run("ui.menuDialog", json!({"command": super::COMMAND})).unwrap();
+    host::frame(&mut app);
+    assert_eq!(copies(&app, shape), Some(20), "previewed");
+    app.run("ui.menuDialog", json!({"command": super::COMMAND})).unwrap();
+    let dlg = host::dialog_id(&app);
+    host::frame(&mut app);
+    assert_eq!(copies(&app, shape), Some(20), "the reopened dialog previews the fill; status: {}", app.ui.status);
+    assert!(host::confirm(&app, dlg));
+    host::frame(&mut app);
+    assert_eq!(copies(&app, shape), Some(20), "OK made the fill; status: {}", app.ui.status);
+}
+
+/// Reopened while a change to a fill previews, the dialog opens on the fill's own settings, not on
+/// the previewed ones.
+#[test]
+fn reopened_during_a_fill_change_preview_it_opens_on_the_fills_settings() {
+    let (mut app, shape, _) = app();
+    let g = id(&app.run("addon.packFill.make", json!({"copies": 12})).unwrap());
+    app.run("select.set", json!({"ids": [g.0]})).unwrap();
+    app.run("ui.menuDialog", json!({"command": super::COMMAND})).unwrap();
+    let dlg = host::dialog_id(&app);
+    host::frame(&mut app);
+    host::set(&app, dlg, "copies", json!(7));
+    host::frame(&mut app);
+    assert_eq!(copies(&app, shape), Some(7), "previewed");
+    app.run("ui.menuDialog", json!({"command": super::COMMAND})).unwrap();
+    let dlg = host::dialog_id(&app);
+    assert_eq!(host::read(&app, dlg, |f| f.int("copies")), Some(12));
+}
