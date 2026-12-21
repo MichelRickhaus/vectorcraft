@@ -568,38 +568,41 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
                 _ => vec![],
             }
         };
-        // The dragged path's moves, on every subpath, come first, so an end sharing a point with
-        // one of them follows it wherever it comes in `also`; the dragged path itself is never left
-        // out.
-        for (cid, csi, n, _) in changes.iter().filter(|c| c.0 == id) {
-            for m in moves_of(*cid, *csi, n) {
-                taken.entry(cell(m.0)).or_default().push(m);
+        // The dragged end comes first, then the dragged path's other subpaths, then the other paths'
+        // ends, whatever their order in `also`: an end sharing a point with an earlier one but landing
+        // elsewhere follows it, so the dragged end always wins.
+        let mut order: Vec<_> = changes.into_iter().enumerate().collect();
+        order.sort_by_key(|(i, c)| {
+            if *i == 0 {
+                0
+            } else if c.0 == id {
+                1
+            } else {
+                2
             }
-        }
-        let mut kept = Vec::with_capacity(changes.len());
-        for (cid, csi, n, end) in changes {
-            if cid != id {
-                let moves = moves_of(cid, csi, &n);
-                // Only an end that can follow is left out: one that can't (a guide, or outside the
-                // isolated object) moves no shared point, so it neither follows nor holds back others.
-                if !can_follow(s, cid)? {
-                    kept.push((cid, csi, n, end));
-                    continue;
-                }
-                let parts = moves.iter().any(|(from, to)| {
+        });
+        let mut kept = Vec::with_capacity(order.len());
+        for (i, (cid, csi, n, end)) in order {
+            let moves = moves_of(cid, csi, &n);
+            // Only an end that can follow is left out: one that can't (a guide, or outside the
+            // isolated object) neither follows nor, unless it is the dragged path's, holds back others.
+            let follows = i > 0 && can_follow(s, cid)?;
+            let parts = follows
+                && moves.iter().any(|(from, to)| {
                     let (cx, cy) = cell(*from);
                     (cx - 1..=cx + 1)
                         .flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y)))
                         .any(|c| taken.get(&c).is_some_and(|v| v.iter().any(|(f, t)| f.distance(*from) <= tol && t.distance(*to) > tol)))
                 });
-                if parts {
-                    if d.node(cid).and_then(|x| x.path_data()).and_then(|pd| pd.subpaths.get(csi)).is_some_and(|o| *o != n) {
-                        changed -= 1;
-                    }
-                    skipped += 1;
-                    parted += 1;
-                    continue;
+            if parts {
+                if d.node(cid).and_then(|x| x.path_data()).and_then(|pd| pd.subpaths.get(csi)).is_some_and(|o| *o != n) {
+                    changed -= 1;
                 }
+                skipped += 1;
+                parted += 1;
+                continue;
+            }
+            if follows || cid == id {
                 for m in moves {
                     taken.entry(cell(m.0)).or_default().push(m);
                 }

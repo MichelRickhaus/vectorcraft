@@ -1859,6 +1859,26 @@ fn an_end_sharing_the_dragged_paths_point_follows_it_in_either_order() {
     }
 }
 
+/// Review: two subpaths of the dragged path meeting at a point, both changed (as the tool does with
+/// All Selected Paths on) and keeping their anchor counts: the dragged end wins and the other subpath's end, which would land
+/// elsewhere, follows it, rather than the two parting or the drag being refused.
+#[test]
+fn the_dragged_paths_other_subpath_meeting_the_dragged_end_follows_it() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let d = id_of(&s.execute("path.create", &json!({"d": "M0 0 L100 0 M100 0 L100 100"})).unwrap());
+    let also = json!([{"id": d.0, "subpath": 1, "end": "start"}]);
+    // Bezier stretches the end segments, so neither subpath's anchor count changes.
+    let r =
+        s.execute("addon.pathtools.extend", &json!({"id": d.0, "subpath": 0, "end": "end", "length": 20, "mode": "bezier", "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("sharing a point")), "{r}");
+    let pd = path(&s, d);
+    let (dragged, other) = (pd.subpaths[0].anchors.last().unwrap().p, pd.subpaths[1].anchors[0].p);
+    assert!((dragged.x - 120.0).abs() < 1e-6 && dragged.y.abs() < 1e-6, "{dragged:?}");
+    assert!(other.distance(dragged) < 1e-6, "the other subpath's end follows the dragged end: {other:?} {dragged:?}");
+}
+
 /// Review: an end on a path locked since it was picked is left out, and the dragged path and the
 /// other ends still change.
 #[test]
