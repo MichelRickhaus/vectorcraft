@@ -22245,7 +22245,8 @@ member a time, also those past the last member the preview reached, as a skipped
 one), selects the first and keeps the dialog's settings for
 Replace This Match (`addon.select.replaceMatch`, a UI command in Object › Plug-ins › Selection Tools, remote mode
 only). That replaces the match selected with `only: [it]`, as one undo step, and selects the next match as Next Match
-does; Next Match skips one. After the last match the stepping ends and the status bar says "Every match is replaced." When no match left
+does; Next Match skips one. With Current Artboard it searches the artboard the matches were found on, whichever
+artboard is active by then; with that artboard deleted the stepping ends and says so. After the last match the stepping ends and the status bar says "Every match is replaced." When no match left
 can be selected after a replacement (hidden or locked since), the replacement stays and the stepping ends, saying so.
 
 `addon.select.find {within?, kind?, closed?, anchors?, length?, width?, height?, opacity?, blend?, name?, effects?, clipped?, mode?}`

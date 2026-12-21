@@ -36,6 +36,9 @@ struct Stepping {
     /// rollbacks (leaving symbol editing unchanged) when the stepping began: one since may have freed
     /// ids the list or the params name, so it ends the stepping.
     restores: (u64, u64, u64),
+    /// With Current Artboard, the artboard the matches were found on: Replace This Match searches
+    /// it, whichever artboard is active by then.
+    artboard: Option<u32>,
 }
 
 fn key() -> egui::Id {
@@ -82,6 +85,7 @@ fn list(app: &VectorcraftApp) -> Option<Stepping> {
             pick_from: 0,
             members: vec![],
             restores: restores(st),
+            artboard: None,
         });
     }
     kept(app).filter(|k| k.restores == restores(st))
@@ -98,8 +102,16 @@ pub(crate) fn run(app: &mut VectorcraftApp, back: bool) -> Result<Value, String>
 pub(crate) fn start(app: &mut VectorcraftApp, replace: Value) -> Result<Value, String> {
     let st = app.session.active().ok_or("no document")?;
     let members = members(app, &replace);
-    let stepping =
-        Stepping { document: st.uid, ids: st.selection.objects.clone(), replace: Some(replace), pick_from: 0, members, restores: restores(st) };
+    let artboard = if replace["within"] == "artboard" { st.active_artboard } else { None };
+    let stepping = Stepping {
+        document: st.uid,
+        ids: st.selection.objects.clone(),
+        replace: Some(replace),
+        pick_from: 0,
+        members,
+        restores: restores(st),
+        artboard,
+    };
     go(app, stepping, false)
 }
 
@@ -138,7 +150,16 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     }
     p["only"] = json!([current.0]);
     p["pickFrom"] = json!(k.pick_from);
-    let r = app.run(super::shapes::REPLACE, p)?;
+    // The search runs on the artboard the matches were found on, as long as it is there.
+    if let Some(board) = k.artboard
+        && app.session.active().is_none_or(|st| !st.doc.artboards.iter().any(|a| a.id == board))
+    {
+        if let Some(ctx) = app.ui_ctx.clone() {
+            ctx.data_mut(|d| d.remove::<Stepping>(key()));
+        }
+        return Err(tl!("The artboard the matches were found on was deleted. Open Replace Matching Shapes again to go on.").to_owned());
+    }
+    let r = on_artboard(app, k.artboard, |app| app.run(super::shapes::REPLACE, p))?;
     // Each group member used once already: nothing was replaced, and nothing more will be.
     if r["count"].as_u64() == Some(0) {
         if let Some(ctx) = app.ui_ctx.clone() {
@@ -177,6 +198,20 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
             Ok(r)
         }
     }
+}
+
+/// Runs `run` with `board` as the active document's active artboard (in place of the view's), then
+/// puts back the one that was active; with no `board`, as it is.
+fn on_artboard<T>(app: &mut VectorcraftApp, board: Option<u32>, run: impl FnOnce(&mut VectorcraftApp) -> T) -> T {
+    let Some(board) = board else { return run(app) };
+    let saved = app.session.active_mut().map(|st| st.active_artboard.replace(board));
+    let pinned = std::mem::replace(&mut app.addon_dialogs.using_opening_artboard, true);
+    let answer = run(app);
+    app.addon_dialogs.using_opening_artboard = pinned;
+    if let (Some(saved), Some(st)) = (saved, app.session.active_mut()) {
+        st.active_artboard = saved;
+    }
+    answer
 }
 
 /// Whether object `id` is still in the active document.

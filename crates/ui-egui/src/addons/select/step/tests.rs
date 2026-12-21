@@ -271,3 +271,37 @@ fn replace_this_match_ends_when_no_match_left_can_be_selected() {
     assert_eq!(app.ui.status, "No match left can be selected.");
     assert!(!super::can_replace(&app));
 }
+
+/// Review: with Current Artboard, Replace This Match searches the artboard the matches were found
+/// on, though another artboard became active since; with that artboard deleted it ends the
+/// stepping and says why.
+#[test]
+fn replace_this_match_keeps_the_artboard_the_matches_were_found_on() {
+    let (mut app, [a, b, _]) = app();
+    app.run("artboard.new", json!({"x": 0, "y": 1000, "width": 300, "height": 300})).unwrap();
+    let square = sample(&mut app);
+    let art = NodeId(app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap());
+    // The active artboard is the view's.
+    app.view_mut().unwrap().artboard = 0;
+    app.run("select.set", json!({"ids": [square.0, art.0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Replace Matching Shapes…");
+    let id = host::dialog_id(&app);
+    host::set(&app, id, "replace", json!("oneAtATime"));
+    host::set(&app, id, "within", json!("artboard"));
+    host::frame(&mut app);
+    assert!(host::confirm(&app, id));
+    host::frame(&mut app);
+    assert_eq!(selected(&app), vec![a]);
+    app.view_mut().unwrap().artboard = 1;
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert!(app.session.doc().unwrap().doc.node(a).is_none(), "a is replaced: {}", app.ui.status);
+    assert_eq!(app.view().unwrap().artboard, 1, "the active artboard stays");
+    let other = app.session.doc().unwrap().doc.artboards[1].id;
+    assert_eq!(app.session.doc().unwrap().active_artboard, Some(other));
+    assert_eq!(selected(&app), vec![b]);
+
+    app.run("artboard.delete", json!({"index": 0})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert!(app.session.doc().unwrap().doc.node(b).is_some(), "b stays");
+    assert_eq!(app.ui.status, "The artboard the matches were found on was deleted. Open Replace Matching Shapes again to go on.");
+}
