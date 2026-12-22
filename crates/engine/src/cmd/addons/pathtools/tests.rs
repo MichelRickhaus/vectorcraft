@@ -1879,6 +1879,28 @@ fn the_dragged_paths_other_subpath_meeting_the_dragged_end_follows_it() {
     assert!(other.distance(dragged) < 1e-6, "the other subpath's end follows the dragged end: {other:?} {dragged:?}");
 }
 
+/// Review: a dragged path that Keep Shared Points Together can't move (here outside the isolated
+/// object; only a command can drag one, the tool takes paths in it) has other subpaths that can't
+/// follow its dragged end either. Leaving one out would leave it where it was and say it follows, so
+/// each takes its own change, as any end that can't follow does.
+#[test]
+fn a_dragged_path_that_cannot_follow_changes_its_other_subpaths_too() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let d = id_of(&s.execute("path.create", &json!({"d": "M0 0 L100 0 M100 0 L100 100"})).unwrap());
+    let other = line(&mut s, &[(0.0, 200.0), (100.0, 200.0)], false);
+    s.execute("object.isolate", &json!({"id": other.0})).unwrap();
+    let also = json!([{"id": d.0, "subpath": 1, "end": "start"}]);
+    let r =
+        s.execute("addon.pathtools.extend", &json!({"id": d.0, "subpath": 0, "end": "end", "length": 20, "mode": "bezier", "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(0)), "{r}");
+    assert!(r.get("warning").is_none(), "nothing is said to follow: {r}");
+    let pd = path(&s, d);
+    let (dragged, start) = (pd.subpaths[0].anchors.last().unwrap().p, pd.subpaths[1].anchors[0].p);
+    assert!((dragged.x - 120.0).abs() < 1e-6, "{dragged:?}");
+    assert!((start.y + 20.0).abs() < 1e-6 && (start.x - 100.0).abs() < 1e-6, "its own change: {start:?}");
+}
+
 /// Review: an end on a path locked since it was picked is left out, and the dragged path and the
 /// other ends still change.
 #[test]
