@@ -23518,7 +23518,11 @@ Commands:
   subpath the cut was made in (not by where other subpaths end, nor by where the subpath itself passes again; with
   `join: false`, ends where a path is only divided at a crossing take part in no join, as no end would be there with
   `join` on): a subpath the trim leaves whole keeps its ends as they were, and the clipping path of a clip group or a
-  clipped layer (the members of a compound clipping path included) takes no part. Direct-selected anchors and segments
+  clipped layer (the members of a compound clipping path included) takes no part, nor does a blend key the blend
+  draws away from where it is stored (turned or moved along a spine), whose stored ends are not where they are drawn.
+  In isolation mode the pieces the trim makes of a path in scope are in scope too. A join that would take away a
+  Repeater's boundary (the boundary, or the last path of a compound boundary) is not made and that end stays open, as
+  removing the boundary needs the Repeater released first. Direct-selected anchors and segments
   on a path a join changes are deselected, and Align's key anchor on it goes. Past a limit the trim still applies,
   every join made is whole and the other new ends stay open where the trim left them; the result then has `joinLimit:
   true` and a `warning` saying so, which the tool shows in the status bar. With `joinEnds` the result also has

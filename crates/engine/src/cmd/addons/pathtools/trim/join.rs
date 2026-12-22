@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use craft_geom::Point;
 use craft_geom::path::{Anchor, AnchorKind};
 use serde_json::Value;
+use vectorcraft_doc::hit::drawn_transforms;
 use vectorcraft_doc::{Document, NodeId, NodeKind};
 
 use super::super::super::super::bad;
@@ -180,11 +181,14 @@ impl Ends {
         if found > budget {
             return None;
         }
+        // A blend key the blend draws away from where it is stored (turned or moved along a spine)
+        // takes no part: its stored ends are not where the canvas shows them. One walk finds them.
+        let placed: HashSet<NodeId> = drawn_transforms(d, ids.iter().map(|(_, id)| *id)).into_iter().map(|(id, _)| id).collect();
         // Every end found counts, a locked path's too: lookups share what is left of the limit.
         let mut ends =
             Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: found, near, top: HashMap::new() };
         for (i, id) in ids {
-            if !editable(id) {
+            if !editable(id) || placed.contains(&id) {
                 continue;
             }
             ends.order.insert(id, i);

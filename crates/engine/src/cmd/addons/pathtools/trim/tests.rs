@@ -1894,3 +1894,28 @@ fn a_cut_end_does_not_join_away_the_last_path_of_a_compound_boundary() {
     assert_eq!(r["joined"], json!(0), "{r}");
     assert!(exists(&s, compound) && exists(&s, ending), "{r}");
 }
+
+#[test]
+fn a_cut_end_does_not_join_a_turned_blend_key_where_it_is_stored() {
+    let mut s = session();
+    let id = |v: Value| NodeId(v["id"].as_u64().unwrap());
+    // A line stored as (220, 250)–(280, 250) that its blend, aligned to a spine that turns a quarter
+    // turn, draws as (250, 220)–(250, 280).
+    let a = id(s.execute("shape.rectangle", &json!({"x": 40, "y": 40, "width": 20, "height": 20})).unwrap());
+    let key = id(s.execute("path.create", &json!({"d": "M220 250 L280 250"})).unwrap());
+    let g = id(s.execute("object.blend.make", &json!({"ids": [a.0, key.0], "steps": 1, "orientation": "path"})).unwrap());
+    s.execute("object.blend.spine.addAnchor", &json!({"id": g.0, "x": 150, "y": 150})).unwrap();
+    s.execute("object.blend.spine.moveAnchor", &json!({"id": g.0, "anchor": 1, "x": 250, "y": 50})).unwrap();
+    s.execute("select.none", &json!({})).unwrap();
+    let drawn = |s: &Session| vectorcraft_doc::hit::drawn_object(&s.doc().unwrap().doc, key).unwrap().path_data().unwrap().clone();
+    let before = (path(&s, key), drawn(&s));
+    assert!(near(before.1.subpaths[0].anchors[0].p, 250.0, 220.0), "drawn turned: {:?}", before.1);
+    // A cut leaves an end at (280, 250), where the key's end is stored but not drawn.
+    let q = line(&mut s, &[(280.0, 100.0), (280.0, 400.0)], false);
+    line(&mut s, &[(260.0, 270.0), (300.0, 230.0)], false);
+    let r = s.execute(TRIM, &json!({"at": [280, 350], "joinEnds": true})).unwrap();
+    assert_eq!(r["removed"], json!(1), "{r}");
+    assert_eq!(r["joined"], json!(0), "{r}");
+    assert!(exists(&s, key) && exists(&s, q), "{r}");
+    assert_eq!((path(&s, key), drawn(&s)), before, "the key stays as it was");
+}
