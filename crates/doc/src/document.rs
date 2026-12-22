@@ -735,6 +735,12 @@ impl Document {
         Ok(id)
     }
 
+    /// Whether [`Document::remove`] refuses `id` because it would take away a Repeater's boundary:
+    /// the boundary itself, or the last usable member of a compound boundary.
+    pub fn removal_takes_repeater_boundary(&self, id: NodeId) -> bool {
+        self.index_path(id).and_then(|p| p.split_last().map(|(&i, up)| self.removes_repeater_boundary(up, &[(i, 0)], |_| false))).unwrap_or(false)
+    }
+
     /// Remove a node and return it.
     pub fn remove(&mut self, id: NodeId) -> Result<Arc<Node>, DocError> {
         let path = self.index_path(id).ok_or(DocError::NoNode(id))?;
