@@ -1919,3 +1919,22 @@ fn a_cut_end_does_not_join_a_turned_blend_key_where_it_is_stored() {
     assert!(exists(&s, key) && exists(&s, q), "{r}");
     assert_eq!((path(&s, key), drawn(&s)), before, "the key stays as it was");
 }
+
+#[test]
+fn a_cut_end_does_not_join_a_path_that_global_edit_overwrites() {
+    let mut s = session();
+    // The selected line and its copy are the Global Edit; the copy takes the selected line's outline
+    // after the trim.
+    let model = line(&mut s, &[(0.0, 100.0), (200.0, 100.0)], false);
+    line(&mut s, &[(150.0, 50.0), (150.0, 150.0)], false);
+    let copy = line(&mut s, &[(0.0, 250.0), (200.0, 250.0)], false);
+    // The copy's end lies on another path: the trim cuts that path there.
+    let donor = line(&mut s, &[(200.0, 200.0), (200.0, 350.0)], false);
+    s.execute("select.set", &json!({"ids": [model.0]})).unwrap();
+    assert_eq!(s.execute("select.globalEdit", &json!({"size": true})).unwrap()["ids"], json!([model.0, copy.0]));
+    let r = s.execute(TRIM, &json!({"points": [[175, 90], [175, 110], [210, 225], [190, 225]], "joinEnds": true})).unwrap();
+    assert_eq!(r["removed"], json!(2), "{r}");
+    assert_eq!(r["joined"], json!(0), "{r}");
+    assert!(exists(&s, donor), "{r}");
+    assert!(runs_through(&s, donor, &[(200.0, 250.0), (200.0, 350.0)]), "{:?}", anchors(&s, donor));
+}

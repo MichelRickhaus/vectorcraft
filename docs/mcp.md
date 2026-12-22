@@ -23470,7 +23470,8 @@ Commands:
   `at` ([x, y]) removes the stretch at that point of the nearest path within `tolerance` (0 to 100 pt, default 3; of
   paths equally near, the one on top), and a point where two stretches meet is on the one that starts there. `rect`
   ([x, y, width, height]) removes every stretch the rectangle touches. `points` (2 to 100,000 points) removes every
-  stretch the line through them crosses. Exactly one of the three is given, with coordinates within ±10,000,000 pt.
+  stretch the line through them crosses. Exactly one of the three is given, with coordinates within ±10,000,000 pt
+  (±1,000,000,000 pt on an infinite canvas), and a `rect` width or height up to twice that.
   Every path that can be edited takes part, selected or not, compound path members included. Hidden and locked paths,
   guides and clipping paths are not trimmed and do not count as crossing, the members of a compound clipping path
   included; type, images and symbol instances take no part. In isolation mode only paths inside the isolated object
@@ -23519,7 +23520,9 @@ Commands:
   `join: false`, ends where a path is only divided at a crossing take part in no join, as no end would be there with
   `join` on): a subpath the trim leaves whole keeps its ends as they were, and the clipping path of a clip group or a
   clipped layer (the members of a compound clipping path included) takes no part, nor does a blend key the blend
-  draws away from where it is stored (turned or moved along a spine), whose stored ends are not where they are drawn.
+  draws away from where it is stored (turned or moved along a spine), whose stored ends are not where they are drawn,
+  nor, while Global Edit is on, a path in one of its objects (after the trim the one that changed gives its outline
+  to the others, which would lose what a join put into them).
   In isolation mode the pieces the trim makes of a path in scope are in scope too. A join that would take away a
   Repeater's boundary (the boundary, or the last path of a compound boundary) is not made and that end stays open, as
   removing the boundary needs the Repeater released first. Direct-selected anchors and segments

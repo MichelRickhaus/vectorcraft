@@ -75,8 +75,14 @@ pub(super) fn join_rule(p: &Value) -> Result<Option<JoinRule>> {
 
 /// An open end of a path: the path, the subpath and whether it is the subpath's first anchor.
 pub(super) type End = (NodeId, usize, bool);
-/// Isolation mode: the isolated object, and the paths the trim made of paths inside it.
-pub(super) type Scope<'a> = (NodeId, &'a HashSet<NodeId>);
+/// Which paths may take part.
+pub(super) struct Scope<'a> {
+    /// Isolation mode: the isolated object, and the paths the trim made of paths inside it.
+    pub isolated: Option<(NodeId, &'a HashSet<NodeId>)>,
+    /// The objects of an active Global Edit: after the trim one of them that changed gives its
+    /// outline to the others, which would lose what a join put into them, so no path in them joins.
+    pub global_edit: &'a HashSet<NodeId>,
+}
 type Cell = (i64, i64);
 
 /// How wide a cell of the grid is (pt): twice [`JOIN_REACH`], so two ends within reach of each other,
@@ -129,7 +135,8 @@ struct Ends {
 
 impl Ends {
     /// One walk of `d`: in isolation mode (`scope`) only paths inside the isolated object, and the
-    /// pieces the trim made of them (a piece other than the first is a new path beside it). The
+    /// pieces the trim made of them (a piece other than the first is a new path beside it); never a
+    /// path in an object of an active Global Edit. The
     /// clipping path of a clip group or a clipped layer is left out whole, the members of a
     /// compound clipping path included, as the trim leaves them out.
     /// Its ends near the cut places count as looked at: `None` once they pass `budget`, before indexing
@@ -156,7 +163,10 @@ impl Ends {
             }
             let NodeKind::Path { path, guide: false, clipping: false, .. } = &n.kind else { return };
             if masks.contains(&n.id)
-                || scope.is_some_and(|(s, pieces)| n.id != s && !pieces.contains(&n.id) && !d.ancestry(n.id).is_some_and(|a| a.contains(&s)))
+                || scope
+                    .as_ref()
+                    .and_then(|s| s.isolated)
+                    .is_some_and(|(s, pieces)| n.id != s && !pieces.contains(&n.id) && !d.ancestry(n.id).is_some_and(|a| a.contains(&s)))
             {
                 return;
             }
@@ -188,7 +198,12 @@ impl Ends {
         let mut ends =
             Ends { cells: HashMap::new(), by_path: HashMap::new(), order: HashMap::new(), reindexed: 0, scanned: found, near, top: HashMap::new() };
         for (i, id) in ids {
-            if !editable(id) || placed.contains(&id) {
+            let in_global_edit = || {
+                scope
+                    .as_ref()
+                    .is_some_and(|s| !s.global_edit.is_empty() && d.ancestry(id).is_some_and(|a| a.iter().any(|x| s.global_edit.contains(x))))
+            };
+            if !editable(id) || placed.contains(&id) || in_global_edit() {
                 continue;
             }
             ends.order.insert(id, i);
