@@ -305,3 +305,35 @@ fn replace_this_match_keeps_the_artboard_the_matches_were_found_on() {
     assert!(app.session.doc().unwrap().doc.node(b).is_some(), "b stays");
     assert_eq!(app.ui.status, "The artboard the matches were found on was deleted. Open Replace Matching Shapes again to go on.");
 }
+
+/// Replace This Match's journal entry names the artboard the matches were found on: replayed while
+/// another artboard is active, it replaces the same match.
+#[test]
+fn replace_this_match_replays_on_the_artboard_the_matches_were_found_on() {
+    let (mut app, [a, _, _]) = app();
+    app.run("artboard.new", json!({"x": 0, "y": 1000, "width": 300, "height": 300})).unwrap();
+    let square = sample(&mut app);
+    let art = NodeId(app.run("shape.ellipse", json!({"x": 10, "y": 250, "width": 5, "height": 5})).unwrap()["id"].as_u64().unwrap());
+    app.view_mut().unwrap().artboard = 0;
+    app.run("select.set", json!({"ids": [square.0, art.0]})).unwrap();
+    host::open_item(&mut app, "Selection Tools", "Replace Matching Shapes…");
+    let id = host::dialog_id(&app);
+    host::set(&app, id, "replace", json!("oneAtATime"));
+    host::set(&app, id, "within", json!("artboard"));
+    host::frame(&mut app);
+    assert!(host::confirm(&app, id));
+    host::frame(&mut app);
+    app.view_mut().unwrap().artboard = 1;
+    host::open_item(&mut app, "Selection Tools", "Replace This Match");
+    assert!(app.session.doc().unwrap().doc.node(a).is_none(), "a is replaced: {}", app.ui.status);
+    // Stepping on to the next match comes after the replacement in the journal.
+    let (cmd, p) = app.session.journal.iter().rev().find(|(cmd, _)| cmd == super::super::shapes::REPLACE).unwrap().clone();
+    while app.session.doc().unwrap().doc.node(a).is_none() {
+        app.run("edit.undo", json!({})).unwrap();
+    }
+    let other = app.session.doc().unwrap().doc.artboards[1].id;
+    app.session.active_mut().unwrap().active_artboard = Some(other);
+    let r = app.session.replay(&cmd, &p);
+    assert!(r.is_ok(), "{r:?}");
+    assert!(app.session.doc().unwrap().doc.node(a).is_none(), "a is replaced again");
+}

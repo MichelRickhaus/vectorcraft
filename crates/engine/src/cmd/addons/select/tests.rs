@@ -1634,3 +1634,35 @@ fn layer_counts_only_within_a_layer() {
     }
     assert!(s.execute("addon.select.find", &json!({"within": "layer", "layer": gone})).is_err());
 }
+
+/// `artboard` names the artboard Current Artboard searches, in place of the active one; an index
+/// with no artboard is an error, and other scopes do not look at it.
+#[test]
+fn artboard_names_the_artboard_searched() {
+    let mut s = three_boards();
+    let first = ell(&mut s, 10.0, 10.0, 1.0, 0.0);
+    let third = ell(&mut s, 310.0, 10.0, 1.0, 0.0);
+    let active = s.doc().unwrap().doc.artboards[0].id;
+    s.doc_mut().unwrap().active_artboard = Some(active);
+    let found = |s: &mut Session, c: &str, p: Value| {
+        s.execute("select.none", &json!({})).unwrap();
+        s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"));
+        s.doc().unwrap().selection.objects.clone()
+    };
+    for (c, p) in [
+        ("addon.select.find", json!({"within": "artboard", "kind": "path"})),
+        ("addon.select.byShape", json!({"sample": first.0, "within": "artboard"})),
+    ] {
+        assert_eq!(found(&mut s, c, p.clone()), vec![first], "{c}: the active one");
+        let mut on_third = p.clone();
+        on_third["artboard"] = json!(2);
+        assert_eq!(found(&mut s, c, on_third), vec![third], "{c}: artboard 2");
+        let mut gone = p.clone();
+        gone["artboard"] = json!(3);
+        assert!(s.execute(c, &gone).is_err(), "{c}: no artboard 3");
+        let mut elsewhere = p;
+        elsewhere["within"] = json!("document");
+        elsewhere["artboard"] = json!(3);
+        assert_eq!(found(&mut s, c, elsewhere).len(), 2, "{c}: the whole document");
+    }
+}

@@ -150,16 +150,20 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
     }
     p["only"] = json!([current.0]);
     p["pickFrom"] = json!(k.pick_from);
-    // The search runs on the artboard the matches were found on, as long as it is there.
-    if let Some(board) = k.artboard
-        && app.session.active().is_none_or(|st| !st.doc.artboards.iter().any(|a| a.id == board))
-    {
-        if let Some(ctx) = app.ui_ctx.clone() {
-            ctx.data_mut(|d| d.remove::<Stepping>(key()));
+    // The search runs on the artboard the matches were found on, as long as it is there. It goes
+    // in the parameters, so the journal entry replays on it too.
+    if let Some(board) = k.artboard {
+        match app.session.active().and_then(|st| st.doc.artboards.iter().position(|a| a.id == board)) {
+            Some(i) => p["artboard"] = json!(i),
+            None => {
+                if let Some(ctx) = app.ui_ctx.clone() {
+                    ctx.data_mut(|d| d.remove::<Stepping>(key()));
+                }
+                return Err(tl!("The artboard the matches were found on was deleted. Open Replace Matching Shapes again to go on.").to_owned());
+            }
         }
-        return Err(tl!("The artboard the matches were found on was deleted. Open Replace Matching Shapes again to go on.").to_owned());
     }
-    let r = on_artboard(app, k.artboard, |app| app.run(super::shapes::REPLACE, p))?;
+    let r = app.run(super::shapes::REPLACE, p)?;
     // Each group member used once already: nothing was replaced, and nothing more will be.
     if r["count"].as_u64() == Some(0) {
         if let Some(ctx) = app.ui_ctx.clone() {
@@ -198,20 +202,6 @@ pub(crate) fn replace(app: &mut VectorcraftApp) -> Result<Value, String> {
             Ok(r)
         }
     }
-}
-
-/// Runs `run` with `board` as the active document's active artboard (in place of the view's), then
-/// puts back the one that was active; with no `board`, as it is.
-fn on_artboard<T>(app: &mut VectorcraftApp, board: Option<u32>, run: impl FnOnce(&mut VectorcraftApp) -> T) -> T {
-    let Some(board) = board else { return run(app) };
-    let saved = app.session.active_mut().map(|st| st.active_artboard.replace(board));
-    let pinned = std::mem::replace(&mut app.addon_dialogs.using_opening_artboard, true);
-    let answer = run(app);
-    app.addon_dialogs.using_opening_artboard = pinned;
-    if let (Some(saved), Some(st)) = (saved, app.session.active_mut()) {
-        st.active_artboard = saved;
-    }
-    answer
 }
 
 /// Whether object `id` is still in the active document.

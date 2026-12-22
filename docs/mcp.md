@@ -22214,7 +22214,9 @@ changing the zoom and puts "Match n of N" in the status bar.
 `within: "layer"` means, the current one by default; other scopes do not look at it. Their desktop dialogs pass the layer that was current when they
 opened, so every preview and OK search the same layer, and only with Current Layer. After the document went
 back to an earlier state (Undo, Redo, a history state) or symbol editing was entered or left, that layer id may
-name another layer, so their Preview and OK refuse until the dialog is opened again.
+name another layer, so their Preview and OK refuse until the dialog is opened again. They also take `artboard`
+(a 0-based artboard index): the artboard `within: "artboard"` means, the active one by default (an index with no
+artboard is an error); other scopes do not look at it.
 
 `addon.select.replaceByShape` leaves alone a match that holds the sample or the replacement (removing it would remove
 them) and clipping paths (art in a clipping path's place would clip, not show). With `placeAt` `anchors`, copies
@@ -22246,7 +22248,9 @@ one), selects the first and keeps the dialog's settings for
 Replace This Match (`addon.select.replaceMatch`, a UI command in Object › Plug-ins › Selection Tools, remote mode
 only). That replaces the match selected with `only: [it]`, as one undo step, and selects the next match as Next Match
 does; Next Match skips one. With Current Artboard it searches the artboard the matches were found on, whichever
-artboard is active by then; with that artboard deleted the stepping ends and says so. After the last match the stepping ends and the status bar says "Every match is replaced." When no match left
+artboard is active by then, and passes it as `artboard`, so its journal entry replays on that artboard too. Deleting
+that artboard does not stop Next Match and Previous Match, which go on through the kept list; the next Replace This
+Match finds it gone, replaces nothing, and ends the stepping, saying so. After the last match the stepping ends and the status bar says "Every match is replaced." When no match left
 can be selected after a replacement (hidden or locked since), the replacement stays and the stepping ends, saying so.
 
 `addon.select.find {within?, kind?, closed?, anchors?, length?, width?, height?, opacity?, blend?, name?, effects?, clipped?, mode?}`
