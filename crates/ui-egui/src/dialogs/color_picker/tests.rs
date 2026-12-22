@@ -2,6 +2,7 @@ use craft::color_ui::ui::{ScreenPickGesture, StillCapture};
 use vectorcraft_engine::Session;
 
 use super::*;
+use crate::panels::color::printable_display;
 
 fn app() -> (VectorcraftApp, egui::Context) {
     let ctx = crate::testing::ui_context();
@@ -144,23 +145,6 @@ fn canceling_a_fill_or_stroke_picker_preserves_the_other_documents_interaction()
 }
 
 #[test]
-fn a_picker_opened_without_a_document_leaves_a_document_opened_later_unchanged() {
-    let ctx = crate::testing::ui_context();
-    let mut app = VectorcraftApp::new(Session::new(), Default::default());
-    app.ui_ctx = Some(ctx.clone());
-    app.run("ui.colorPicker", json!({"color": "#00ff00"})).unwrap();
-    frame(&mut app, &ctx);
-    app.run("file.new", json!({"width": 200, "height": 200})).unwrap();
-    app.run("shape.rectangle", json!({"x": 10, "y": 10, "width": 50, "height": 50})).unwrap();
-    let art = app.session.doc().unwrap().doc.layers.clone();
-    let steps = undo_len(&app);
-    ok(&mut app, &ctx);
-    assert_eq!(app.ui.status, "The active document changed while the Color Picker was open");
-    assert_eq!(app.session.doc().unwrap().doc.layers, art);
-    assert_eq!(undo_len(&app), steps);
-}
-
-#[test]
 fn a_fill_or_stroke_picker_leaves_a_reverted_document_unchanged() {
     for stroke in [false, true] {
         let (mut app, ctx) = app();
@@ -182,6 +166,26 @@ fn a_fill_or_stroke_picker_leaves_a_reverted_document_unchanged() {
         assert_eq!(app.session.doc().unwrap().doc.layers, restored);
         assert_eq!(undo_len(&app), steps);
     }
+}
+
+/// With no document open the picker's OK would have nothing to paint: `ui.colorPicker` is off and gives an error
+/// without opening a picker. With a document it is on and opens one.
+#[test]
+fn with_no_document_the_picker_does_not_open() {
+    let mut app = VectorcraftApp::new(Session::new(), Default::default());
+    app.ui_ctx = Some(crate::testing::ui_context());
+    assert!(!crate::menus::enabled(&app, "ui.colorPicker"));
+    for params in [json!({}), json!({"color": "#00ff00", "stroke": true})] {
+        assert_eq!(app.run("ui.colorPicker", params.clone()), Err("no document open".to_string()), "{params}");
+    }
+    assert!(app.color_dialogs.pickers.is_empty(), "no picker opens");
+    app.run("file.new", json!({"width": 100, "height": 100})).unwrap();
+    app.run("app.home", json!({})).unwrap();
+    assert!(crate::menus::enabled(&app, "ui.colorPicker"), "Home over a document leaves it on");
+    app.ui.home = None;
+    assert!(crate::menus::enabled(&app, "ui.colorPicker"));
+    app.run("ui.colorPicker", json!({})).unwrap();
+    assert_eq!(app.color_dialogs.pickers.len(), 1, "a picker opens");
 }
 
 /// The selected art takes each colour as it is picked; OK keeps the last as one undo step and
@@ -493,6 +497,42 @@ fn gradient_picker_edits_selected_stop_and_keeps_gradient() {
         assert_eq!(gradient_stop_hexes(&app, stroke), vec!["#ffffff", "#ff0000"]);
         assert_eq!(undo_len(&app), before + 1);
     }
+}
+
+#[test]
+fn a_gradient_picker_rejects_a_change_to_solid_character_paint() {
+    let (mut app, ctx) = app();
+    let id = app.run("text.create", json!({"x": 20, "y": 100, "text": "AAAA BBBB"})).unwrap()["id"].as_u64().unwrap();
+    app.run("paint.setFill", json!({"ids": [id], "gradient": {"kind": "linear"}})).unwrap();
+    let pick = |app: &mut VectorcraftApp, anchor, caret| {
+        app.select_tool("type");
+        app.session.set_tool_option("textSelection", &json!({"editing": id, "anchor": anchor, "caret": caret}));
+    };
+    pick(&mut app, 5, 9);
+    app.run("paint.setFill", json!({"color": "#8030c0"})).unwrap();
+    app.select_tool("selection");
+    app.run("select.set", json!({"ids": [id]})).unwrap();
+    app.run("ui.colorPicker", json!({"stroke": false})).unwrap();
+    frame(&mut app, &ctx);
+    let target = app.color_dialogs.pickers.last().unwrap().target.clone();
+    let owner = app.session.proxy_source_id(false);
+    assert!(matches!(target, Target::GradientStop { .. }));
+    assert!(target.paint_row_problem(&app).is_none());
+
+    pick(&mut app, 0, 4);
+    assert!(target.paint_row_problem(&app).is_none(), "the original gradient still shows");
+
+    pick(&mut app, 5, 9);
+    assert_eq!(app.session.proxy_source_id(false), owner, "the object and row stay the same");
+    assert_eq!(fill_hex(&app), "#8030c0");
+    assert!(target.paint_row_problem(&app).is_some());
+    let before = app.session.active().unwrap().doc.clone();
+    let steps = undo_len(&app);
+    set_hex(&mut app, &ctx, "#008000");
+    ok(&mut app, &ctx);
+    assert_eq!(app.session.active().unwrap().doc, before);
+    assert_eq!(undo_len(&app), steps);
+    assert_eq!(app.ui.status, "The gradient changed while the Color Picker was open. Reopen this dialog to continue.");
 }
 
 /// The paint shown by the fill (or stroke) proxy.
@@ -1603,7 +1643,7 @@ fn the_canvas_stays_open_under_the_picker() {
         step(&mut app, &ctx, vec![egui::Event::PointerMoved(at), wheel.clone()]);
     }
     assert_ne!(app.canvas_view().unwrap().center, before, "the wheel over the canvas scrolls the view under the picker");
-    // A click on the canvas stays blocked: it does not reach the tool and clear the selection.
+    // The dialog owns clicks on the canvas, so they do not clear the selection.
     let selected = app.session.doc().unwrap().selection.clone();
     let press =
         |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
@@ -1611,6 +1651,152 @@ fn the_canvas_stays_open_under_the_picker() {
     step(&mut app, &ctx, vec![press(false)]);
     step(&mut app, &ctx, vec![]);
     assert_eq!(app.session.doc().unwrap().selection, selected, "the click under the picker leaves the selection");
+}
+
+#[test]
+fn the_color_picker_samples_exposed_artboard_paper_without_screen_capture() {
+    let (mut app, ctx) = app();
+    app.run("artboard.setProps", json!({"index": 0, "color": "#336699"})).unwrap();
+    app.run("view.setZoom", json!({"zoom": 1200, "center": [100, 100]})).unwrap();
+    let step = |app: &mut VectorcraftApp, events: Vec<egui::Event>| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 850.0));
+        crate::testing::app_frame(app, &ctx, egui::RawInput { screen_rect: Some(screen), events, ..Default::default() });
+    };
+    for _ in 0..3 {
+        step(&mut app, vec![]);
+    }
+    let before = fill_hex(&app);
+    assert_ne!(before, "#336699");
+    let selected = app.session.doc().unwrap().selection.clone();
+    let canvas = app.canvas_view().unwrap();
+    let at = canvas.rect.left_bottom() + egui::vec2(30.0, -40.0);
+    let on_art = at + egui::vec2(72.0, 0.0);
+    let point = canvas.to_doc(on_art);
+    app.run("shape.rectangle", json!({"x": point.x - 2.0, "y": point.y - 2.0, "width": 4, "height": 4})).unwrap();
+    app.run("paint.setFill", json!({"color": "#bf5544"})).unwrap();
+    let ids: Vec<_> = selected.objects.iter().map(|id| id.0).collect();
+    app.run("select.set", json!({"ids": ids})).unwrap();
+    app.run("ui.colorPicker", json!({})).unwrap();
+    for _ in 0..3 {
+        step(&mut app, vec![]);
+    }
+    let point = canvas.to_doc(at);
+    assert!(app.session.doc().unwrap().doc.artboards[0].rect.contains(point) && point.y > 60.0, "on blank paper: {point:?}");
+    let click = |app: &mut VectorcraftApp, pos| {
+        let press =
+            |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
+        step(app, vec![egui::Event::PointerMoved(pos)]);
+        step(app, vec![press(true)]);
+        step(app, vec![press(false)]);
+        step(app, vec![]);
+    };
+    click(&mut app, at);
+    assert_eq!(fill_hex(&app), "#336699", "the selected fill previews the sampled paper");
+    click(&mut app, on_art);
+    assert_eq!(fill_hex(&app), "#bf5544", "art takes precedence over the paper under it");
+    assert_eq!(app.session.doc().unwrap().selection, selected);
+    cancel(&mut app, &ctx);
+    assert_eq!(fill_hex(&app), before);
+}
+
+fn canvas_frame(app: &mut VectorcraftApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 850.0));
+    crate::testing::app_frame(app, ctx, egui::RawInput { screen_rect: Some(screen), events, ..Default::default() });
+}
+
+#[test]
+fn only_web_colors_keeps_the_fill_picker_preview_after_pointer_release() {
+    let (mut app, ctx) = app();
+    ctx.enable_accesskit();
+    app.run("file.documentColorMode", json!({"mode": "rgb"})).unwrap();
+    app.run("paint.setFill", json!({"color": "#336699"})).unwrap();
+    app.run("ui.colorPicker", json!({})).unwrap();
+    let picker = id(&app);
+    app.dialogs().unwrap().with(|host| {
+        host.set_json_field(&ctx, picker, "mode", json!("s")).unwrap();
+        host.set_json_field(&ctx, picker, "webColors", json!(true)).unwrap();
+    });
+    for _ in 0..3 {
+        canvas_frame(&mut app, &ctx, vec![]);
+    }
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 850.0));
+    let output = crate::testing::app_frame(&mut app, &ctx, egui::RawInput { screen_rect: Some(screen), ..Default::default() });
+    let field = output
+        .platform_output
+        .accesskit_update
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("Hue and brightness"))
+        .and_then(|(_, node)| node.bounds())
+        .expect("the Saturation mode color field");
+    let pos = egui::pos2((field.x0 + 0.09 * (field.x1 - field.x0)) as f32, (field.y0 + 0.27 * (field.y1 - field.y0)) as f32);
+    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let before = fill_hex(&app);
+    canvas_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos), button(true)]);
+    let preview = fill_hex(&app);
+    assert_ne!(preview, before, "the selected fill previews the chosen color");
+    let rgb = u32::from_str_radix(preview.strip_prefix('#').unwrap(), 16).unwrap();
+    assert!([16, 8, 0].into_iter().all(|shift| ((rgb >> shift) & 255).is_multiple_of(51)));
+    for _ in 0..2 {
+        canvas_frame(&mut app, &ctx, vec![]);
+    }
+    assert_eq!(fill_hex(&app), preview, "the preview survives the web-safe snap while held");
+    canvas_frame(&mut app, &ctx, vec![button(false)]);
+    canvas_frame(&mut app, &ctx, vec![]);
+    assert_eq!(fill_hex(&app), preview, "the preview survives pointer release");
+    ok(&mut app, &ctx);
+    assert_eq!(fill_hex(&app), preview, "confirmation keeps the preview on the selected fill");
+}
+
+fn click_canvas(app: &mut VectorcraftApp, ctx: &egui::Context, pos: egui::Pos2) {
+    let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
+    canvas_frame(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+    canvas_frame(app, ctx, vec![press(true)]);
+    canvas_frame(app, ctx, vec![press(false)]);
+    canvas_frame(app, ctx, vec![]);
+}
+
+#[test]
+fn the_color_picker_samples_screen_checker_cells_with_pixel_preview() {
+    for (angle, colors) in [(0, ["#884422", "#cceeff"]), (90, ["#cceeff", "#884422"])] {
+        let (mut app, ctx) = app();
+        app.run(
+            "prefs.set",
+            json!({"values": {
+                "canvasColor": "darkGray",
+                "displayPrintSize": false,
+                "transparencyGridOverride": true, "transparencyGridSize": "medium",
+                "transparencyGridColor1": "#cceeff", "transparencyGridColor2": "#884422"
+            }}),
+        )
+        .unwrap();
+        app.run("view.transparencyGrid", json!({"on": true})).unwrap();
+        app.run("view.pixelPreview", json!({})).unwrap();
+        app.run("view.rotate", json!({"angle": angle})).unwrap();
+        app.run("view.setZoom", json!({"zoom": 1200})).unwrap();
+        canvas_frame(&mut app, &ctx, vec![]);
+        let view = app.canvas_view().unwrap();
+        let origin = app.session.doc().unwrap().doc.artboards[0].rect.abs().origin();
+        let exposed = view.rect.left_center() + egui::vec2(90.0, 0.0);
+        let center = origin + view.unmap_vec(view.rect.center() - exposed);
+        app.run("view.setZoom", json!({"zoom": 1200, "center": [center.x, center.y]})).unwrap();
+        app.run("ui.colorPicker", json!({})).unwrap();
+        for _ in 0..3 {
+            canvas_frame(&mut app, &ctx, vec![]);
+        }
+        let view = app.canvas_view().unwrap();
+        // Both clicks lie in the same document pixel but on opposite sides of a screen checker edge.
+        for (x, expected) in [1.05, 1.5].into_iter().zip(colors) {
+            let pos = view.to_screen(origin + craft_geom::Vec2::new(x, 1.4));
+            assert!(view.rect.contains(pos), "the checker cell is visible at {angle} degrees");
+            click_canvas(&mut app, &ctx, pos);
+            assert_eq!(fill_hex(&app), expected, "checker cell at x={x}, view rotation {angle}");
+        }
+        let outside = view.to_screen(origin + craft_geom::Vec2::new(-0.25, 1.4));
+        click_canvas(&mut app, &ctx, outside);
+        assert_eq!(fill_hex(&app), "#5a5a5a", "the checker stops at the artboard edge");
+    }
 }
 
 #[test]
@@ -2158,6 +2344,205 @@ fn unchanged_picker_ok_tracks_script_swatch_history() {
     }
 }
 
+/// A blue outside the CMYK gamut that no library has.
+const VIVID: Color = Color::Rgb { r: 3.0 / 255.0, g: 7.0 / 255.0, b: 250.0 / 255.0 };
+
+/// The picker `open` opens, showing its Color Swatches view over a document in `mode` that holds [`VIVID`] as the swatch
+/// "Vivid".
+fn swatch_view_panel(mode: &str, open: impl FnOnce(&mut VectorcraftApp)) -> crate::tests::panel_harness::Panel {
+    let (mut app, _) = app();
+    app.run("file.documentColorMode", json!({"mode": mode})).unwrap();
+    app.run("swatch.new", json!({"name": "Vivid", "color": VIVID.to_hex(), "keepModel": true})).unwrap();
+    app.run("paint.setFill", json!({"color": "#808080"})).unwrap();
+    let mut panel = crate::tests::panel_harness::Panel::new(app, |app, ui| {
+        if let Some(dialogs) = app.dialogs() {
+            dialogs.with(|host| host.run(ui));
+        }
+        pump(app, ui.ctx());
+    });
+    panel.room(egui::vec2(900.0, 700.0));
+    open(&mut panel.app());
+    let (picker, ctx) = (id(&panel.app()), panel.ctx().clone());
+    panel.app().dialogs().unwrap().with(|h| h.set_json_field(&ctx, picker, "swatches", json!(true))).unwrap();
+    panel.frame();
+    panel
+}
+
+/// Clicks the swatch "Vivid" and gives the color the picker then holds.
+fn pick_vivid(panel: &mut crate::tests::panel_harness::Panel) -> Srgba {
+    panel.click("Vivid");
+    let picker = id(&panel.app());
+    let picked = panel.app().dialogs().unwrap().with(|h| h.get_by_id::<ColorPickerDialog>(picker).and_then(ColorPickerDialog::current));
+    picked.expect("the picker holds a color").color
+}
+
+/// Over a CMYK document the Color Swatches view draws an out-of-gamut swatch as its nearest CMYK color, and a pick takes
+/// the swatch's own color; over an RGB document the view draws the swatch's own color.
+#[test]
+fn a_cmyk_documents_swatch_view_draws_printable_colors_and_picks_stored_ones() {
+    use crate::tests::panel_harness::{assert_shown_printable, previews_of};
+
+    let open_fill = |app: &mut VectorcraftApp| drop(app.run("ui.colorPicker", json!({})).unwrap());
+    let mut panel = swatch_view_panel("cmyk", open_fill);
+    let printable = assert_shown_printable(&mut panel, VIVID, 1);
+    // The picker keeps the display colors it opened with, also once the working RGB profile changes.
+    let settings = cms::ColorSettings { rgb: cms::DISPLAY_P3.into(), ..Default::default() };
+    cms::with_active(Arc::new(cms::Cms::new(&settings).unwrap()), || {
+        assert_ne!(crate::panels::color::printable_color(true, VIVID).to_hex(), printable.to_hex(), "the profile reads the color differently");
+        assert_eq!(previews_of(&mut panel, printable), 1, "the swatch draws the color a pick takes");
+    });
+    assert_eq!(pick_vivid(&mut panel), srgba(&VIVID), "the pick is the swatch's own color");
+
+    let mut panel = swatch_view_panel("rgb", open_fill);
+    assert_eq!(previews_of(&mut panel, VIVID), 1, "an RGB document's view shows the swatch itself");
+}
+
+/// A CMYK document's picker draws screen colors raw and art colors as they print.
+#[test]
+fn dialog_swatch_views_follow_the_use_of_the_color() {
+    use crate::dialogs::{artboard_options, layer_options};
+    use crate::tests::panel_harness::{assert_shown_printable, previews_of};
+    use craft::color_ui::ui::ColorChoice;
+    use craft::ui::runtime::requests::ColorRequest;
+
+    for (artboard, key, printed) in
+        [(false, ColorChoice::CUSTOM_KEY, false), (true, artboard_options::GUIDE_LABEL, false), (true, artboard_options::BACKGROUND, true)]
+    {
+        let mut panel = swatch_view_panel("cmyk", |app| {
+            let request = ColorRequest::new(key, srgba(&Color::WHITE));
+            if artboard {
+                app.run("tool.options", json!({"tool": "artboard"})).unwrap();
+                app.dialogs().unwrap().with(|h| {
+                    h.get_mut::<artboard_options::ArtboardOptionsDialog>().unwrap().requests.request_color(request);
+                });
+            } else {
+                let layer = app.session.doc().unwrap().doc.layers[0].id;
+                app.run(layer_options::KEY, json!({"id": layer.0})).unwrap();
+                app.dialogs().unwrap().with(|h| {
+                    h.get_mut::<layer_options::LayerOptionsDialog>().unwrap().color_request = Some(request);
+                });
+            }
+            let ctx = app.ui_ctx.clone().unwrap();
+            frame(app, &ctx);
+        });
+        if printed {
+            assert_shown_printable(&mut panel, VIVID, 1);
+        } else {
+            let printable = crate::panels::color::indicator_color(&panel.app(), VIVID);
+            assert_ne!(printable.to_hex(), VIVID.to_hex());
+            assert_eq!((previews_of(&mut panel, VIVID), previews_of(&mut panel, printable)), (1, 0), "{key}");
+        }
+    }
+}
+
+#[test]
+fn artboard_color_picker_follows_the_opening_drawing() {
+    use crate::dialogs::artboard_options::{ArtboardOptionsDialog, BACKGROUND};
+    use crate::tests::panel_harness::previews_of;
+    use craft::ui::runtime::requests::ColorRequest;
+    use vectorcraft_engine::cmd::colormgmt::doc_cms;
+
+    if !crate::testing::in_own_process("dialogs::color_picker::tests::artboard_color_picker_follows_the_opening_drawing") {
+        return;
+    }
+    for (opening_mode, front_mode) in [("cmyk", "rgb"), ("rgb", "cmyk")] {
+        let mut printable = VIVID;
+        let mut panel = swatch_view_panel(opening_mode, |app| {
+            app.run("edit.assignProfile", json!({"cmyk": cms::FOGRA52_CMYK})).unwrap();
+            let profiles = doc_cms(&app.session.doc().unwrap().doc);
+            let shown = gamut_of(profiles).nearest(srgba(&VIVID)).expect("outside the owner's gamut");
+            printable = Color::from_hex(&shown.to_hex()).unwrap();
+            assert_ne!(printable.to_hex(), VIVID.to_hex());
+
+            app.run("tool.options", json!({"tool": "artboard"})).unwrap();
+            app.run("file.new", json!({"width": 200, "height": 200, "colorMode": front_mode})).unwrap();
+            app.run("document.activate", json!({"index": 1})).unwrap();
+            let front_printable = printable_display(true, srgba(&VIVID));
+            assert_ne!(shown.to_hex(), front_printable.to_hex(), "the two profiles print the color differently");
+            app.run("swatch.new", json!({"name": "Front drawing only", "color": "#17683F", "keepModel": true})).unwrap();
+            let ctx = app.ui_ctx.clone().unwrap();
+            app.dialogs().unwrap().with(|h| {
+                let parent = h.get_mut::<ArtboardOptionsDialog>().unwrap();
+                parent.requests.request_color(ColorRequest::new(BACKGROUND, srgba(&Color::WHITE)));
+            });
+            frame(app, &ctx);
+        });
+
+        assert!(panel.shows("Vivid"), "the opening drawing's swatch is listed");
+        assert!(!panel.shows("Front drawing only"), "the active drawing's swatch is absent");
+        let previews = [printable, VIVID].map(|color| previews_of(&mut panel, color));
+        let expected = if opening_mode == "cmyk" { [1, 0] } else { [0, 1] };
+        assert_eq!(previews, expected, "{opening_mode} owner with {front_mode} in front");
+    }
+}
+
+/// A picker opened from Artboard Options while its drawing is in the background shows that drawing's swatches through
+/// its assigned RGB profile, not the front drawing's.
+#[test]
+fn artboard_color_picker_displays_swatches_through_the_opening_drawings_rgb_profile() {
+    use crate::dialogs::artboard_options::{ArtboardOptionsDialog, BACKGROUND};
+    use crate::dialogs::color_context::ColorContext;
+    use crate::tests::panel_harness::previews_of;
+    use craft::ui::runtime::requests::ColorRequest;
+
+    if !crate::testing::in_own_process(
+        "dialogs::color_picker::tests::artboard_color_picker_displays_swatches_through_the_opening_drawings_rgb_profile",
+    ) {
+        return;
+    }
+    let mut expected = None;
+    let mut panel = swatch_view_panel("rgb", |app| {
+        app.run("swatch.new", json!({"name": "Profile blue", "color": "#336699", "keepModel": true})).unwrap();
+        app.run("edit.assignProfile", json!({"rgb": cms::DISPLAY_P3})).unwrap();
+        let owner = &app.session.doc().unwrap().doc;
+        let color = owner.swatches.iter().find(|s| s.name == "Profile blue").unwrap().paint.color().unwrap();
+        let [r, g, b] = ColorContext::new(owner).profiles.display_rgb(&color);
+        let owner_shown = Srgba::rgb(r, g, b);
+
+        app.run("tool.options", json!({"tool": "artboard"})).unwrap();
+        app.run("file.new", json!({"width": 200, "height": 200, "colorMode": "rgb"})).unwrap();
+        app.run("document.activate", json!({"index": 1})).unwrap();
+        app.run("edit.assignProfile", json!({"rgb": cms::SRGB})).unwrap();
+        let front_shown = srgba(&color);
+        assert_ne!(owner_shown.to_hex(), front_shown.to_hex(), "the fixture must display differently in the two profiles");
+        expected = Some([owner_shown, front_shown].map(|shown| Color::from_hex(&shown.to_hex()).unwrap()));
+
+        app.dialogs().unwrap().with(|h| {
+            let parent = h.get_mut::<ArtboardOptionsDialog>().unwrap();
+            parent.requests.request_color(ColorRequest::new(BACKGROUND, srgba(&Color::WHITE)));
+        });
+        let ctx = app.ui_ctx.clone().unwrap();
+        frame(app, &ctx);
+    });
+
+    assert!(panel.shows("Profile blue"));
+    assert_eq!(expected.unwrap().map(|color| previews_of(&mut panel, color)), [1, 0]);
+}
+
+/// A script's picker for a CMYK document draws the view through that document's CMYK profile, also while an RGB document
+/// is in front.
+#[test]
+fn a_script_pickers_swatch_view_draws_through_the_scripts_profile() {
+    use crate::panels::color::GAMUT_MAPS;
+    use crate::tests::panel_harness::previews_of;
+
+    let profiles = (None, Some(cms::FOGRA52_CMYK.to_string()));
+    let shown = |color: Srgba| Color::from_hex(&color.to_hex()).unwrap();
+    let own = shown(gamut_of(script_inks(&profiles)).nearest(srgba(&VIVID)).expect("outside the script's gamut"));
+    let front = shown(printable_display(true, srgba(&VIVID)));
+    assert_ne!(own.to_hex(), front.to_hex(), "the two profiles print the color differently");
+
+    let before = GAMUT_MAPS.get();
+    let mut panel = swatch_view_panel("rgb", |app| open_for_script(app, Color::WHITE, true, profiles.clone()));
+    let mapped = GAMUT_MAPS.get();
+    assert!(mapped > before, "the first frame maps the swatches");
+    let previews = [own, front, VIVID].map(|color| previews_of(&mut panel, color));
+    assert_eq!(previews, [1, 0, 0], "previews through the script's profile, the front one and as stored");
+    panel.frame();
+    assert_eq!(GAMUT_MAPS.get(), mapped, "later frames reuse the mapped swatches");
+    assert_eq!(pick_vivid(&mut panel), srgba(&VIVID));
+}
+
 fn import_unrelated_palette(app: &mut VectorcraftApp, count: usize) -> Value {
     let mut data = String::from("GIMP Palette\nName: Unrelated\n");
     for i in 0..count {
@@ -2184,5 +2569,61 @@ fn unchanged_picker_ok_keeps_link_after_large_swatch_import_undo() {
         assert_eq!(paint_of(&app, false), expected, "palette size {count}");
         assert!(app.ui.color_guide_spot.is_some());
         assert_eq!(undo_len(&app), before);
+    }
+}
+
+/// A form dialog's color row draws an out-of-gamut color as it was picked over an RGB document and, once the document
+/// turns CMYK, as its nearest CMYK color, keeping the picked value. A dialog of screen colors draws it as picked in
+/// both modes.
+#[test]
+fn form_dialog_color_rows_draw_as_a_cmyk_document_prints() {
+    use crate::tests::panel_harness::{Panel, assert_shown_printable, previews_of};
+    use craft::ui::contract::Bind;
+    use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDialog, Param, ParamDialog, ParamKind};
+
+    let picked = [3.0 / 255.0, 7.0 / 255.0, 250.0 / 255.0];
+    for (key, printed) in [("tintRows", true), (super::super::document_setup::KIND, false), ("jpgOptions", false)] {
+        let (app, _) = app();
+        let mut panel = Panel::new(app, |app, ui| {
+            if let Some(dialogs) = app.dialogs() {
+                dialogs.with(|host| host.run(ui));
+            }
+            pump(app, ui.ctx());
+        });
+        panel.room(egui::vec2(900.0, 700.0));
+        let ctx = panel.ctx().clone();
+        let fields = DialogFields::from_pairs([("tint", FieldValue::Color(picked)), ("colorModel", FieldValue::Text("rgb".into()))]);
+        let dialog = HostedParamDialog::new(&ctx, key, fields, move |fields| {
+            let rows = vec![Param::new("tint", "Tint", ParamKind::color(None)), Param::new("colorModel", "Output", ParamKind::text("rgb"))];
+            ParamDialog::new(key, "Tint", rows).values(Bind::bound(fields))
+        });
+        let dialogs = panel.app().dialogs().unwrap();
+        dialogs.with(|h| h.open(dialog));
+        panel.frame();
+        panel.frame();
+        assert_eq!(previews_of(&mut panel, VIVID), 1, "an RGB document's row draws the picked color for {key}");
+
+        panel.app().run("file.documentColorMode", json!({"mode": "cmyk"})).unwrap();
+        panel.frame();
+        panel.frame();
+        if printed {
+            assert_shown_printable(&mut panel, VIVID, 1);
+        } else {
+            assert_eq!(previews_of(&mut panel, VIVID), 1, "a screen color draws as picked over a CMYK document");
+        }
+        if key == "jpgOptions" {
+            dialogs.with(|h| h.set_json_field(&ctx, dialog_id(key), "colorModel", json!("cmyk"))).unwrap();
+            panel.frame();
+            panel.frame();
+            let profiles = vectorcraft_engine::cmd::colormgmt::doc_cms(&panel.app().session.active().unwrap().doc);
+            let ink = profiles.lab_to_cmyk(cms::lab::srgb_to_lab(picked), profiles.settings().intent);
+            let samples = ink.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let [c, m, y, k] = samples.map(|sample| f32::from(sample) / 255.0);
+            let [r, g, b] = profiles.display_rgb(&Color::cmyk(c, m, y, k));
+            let expected = Color::from_hex(&Srgba::rgb(r, g, b).to_hex()).unwrap();
+            assert_eq!(previews_of(&mut panel, expected), 1, "the row switches to the selected CMYK output profile");
+        }
+        let kept = dialogs.with(|h| h.get::<HostedParamDialog>().and_then(|d| d.fields().color("tint")));
+        assert_eq!(kept, Some(picked), "the row keeps the picked value for {key}");
     }
 }

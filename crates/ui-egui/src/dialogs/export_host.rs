@@ -34,6 +34,8 @@ pub(crate) enum Export {
     Svg {
         /// What OK does.
         mode: svg_options::Mode,
+        /// The name Save counted up from, when this dialog continues a suggested web save.
+        suggested_from: Option<String>,
     },
     /// EPS Options.
     Eps,
@@ -80,6 +82,13 @@ pub(crate) struct Open {
 pub(crate) struct ExportDialogs(Vec<Open>, pub(super) Option<hpgl_options::Asked>);
 
 impl ExportDialogs {
+    pub(super) fn raster_owners(&self) -> impl Iterator<Item = (DialogId, u64)> + '_ {
+        self.0.iter().filter_map(|open| match (&open.kind, open.document) {
+            (Export::Raster { .. }, Some((document, _))) => Some((open.id, document)),
+            _ => None,
+        })
+    }
+
     fn find(&self, id: DialogId) -> Option<&Open> {
         self.0.iter().find(|o| o.id == id)
     }
@@ -235,7 +244,7 @@ pub(crate) fn pump(app: &mut VectorcraftApp, _ctx: &egui::Context) {
             }
             continue;
         }
-        if let Export::Svg { mode } = kind {
+        if let Export::Svg { mode, .. } = kind {
             if footer.as_deref() == Some(svg_options::BROWSER_ACTION)
                 && let Some(fields) = fields_of(app, id)
             {

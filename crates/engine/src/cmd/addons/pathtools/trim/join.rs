@@ -247,18 +247,10 @@ impl Ends {
 }
 
 /// Whether joining path `other` into another path, which removes it when it has one subpath, would
-/// remove a Repeater's boundary (which stays until the Repeater is released): `other` is the
-/// boundary, or the last path of a compound path that is.
+/// take away a Repeater's boundary (the boundary, or the last usable path of a compound boundary),
+/// which [`Document::remove`] refuses until the Repeater is released.
 fn holds_boundary(d: &Document, other: NodeId) -> bool {
-    if d.node(other).and_then(|n| n.path_data()).is_some_and(|p| p.subpaths.len() > 1) {
-        return false;
-    }
-    d.is_repeater_boundary(other)
-        || d.parent_of(other)
-            .filter(|c| d.is_repeater_boundary(*c))
-            .and_then(|c| d.node(c))
-            .and_then(|c| c.children())
-            .is_some_and(|members| members.iter().all(|m| m.id == other || m.path_data().is_none()))
+    d.node(other).and_then(|n| n.path_data()).is_some_and(|p| p.subpaths.len() <= 1) && d.removal_takes_repeater_boundary(other)
 }
 
 /// Whether paths `a` and `b` may be joined under `rule`.

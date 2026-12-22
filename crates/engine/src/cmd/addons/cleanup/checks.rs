@@ -9,6 +9,7 @@ use craft_pathops::addons as po;
 use vectorcraft_color::BlendMode;
 use vectorcraft_doc::appearance::AppearanceItem;
 use vectorcraft_doc::{Appearance, Document, Knockout, Node, NodeExtras, NodeId, NodeKind, Selection, SymbolBoxes};
+use vectorcraft_tools::addons::box3d::CustomShape;
 
 use super::super::super::edit::outermost;
 use super::super::super::layer::{empty_artboards, remove_artboards};
@@ -235,16 +236,17 @@ fn is_painted(a: &Appearance) -> bool {
 }
 
 /// A container with nothing of its own to show: full opacity, normal blending, no fill, stroke,
-/// effect, mask, knockout or anything else attached. The mark Make Clipping Mask sets on the clip
-/// group it makes ([`NodeExtras::clip_wrapper`]) shows nothing.
+/// effect, mask, knockout or anything else attached. Clipping and mesh expansion history
+/// by themselves do not draw anything.
 fn is_plain(n: &Node) -> bool {
+    let plain = NodeExtras { expanded_mesh_session: n.extras().expanded_mesh_session, ..NodeExtras::default() };
     n.opacity >= 1.0
         && n.blend == BlendMode::Normal
         && n.appearance.items.is_empty()
         && n.appearance.effects.is_empty()
         && !n.isolate
         && n.knockout == Knockout::Neutral
-        && (*n.extras() == NodeExtras::default() || *n.extras() == NodeExtras { clip_wrapper: true, ..NodeExtras::default() })
+        && (*n.extras() == plain || *n.extras() == NodeExtras { clip_wrapper: true, ..plain })
 }
 
 /// Is `n` a plain path or type object (full opacity, normal blending) that doubles the object just
@@ -336,7 +338,7 @@ fn needless_clip_group(cx: &Context, n: &Node) -> Option<Vec<Node>> {
     }
     let Some((clip, art)) = children.split_first() else { return Some(vec![]) };
     let paint = clip.clip_paint();
-    if paint.fill.is_some() || paint.stroke.is_some() {
+    if paint.background.is_some() || paint.fill.is_some() || paint.stroke.is_some() {
         return None;
     }
     // Deletion needs the evaluated clipping bounds. An empty evaluated region hides all art;
@@ -479,7 +481,9 @@ fn close_ends(sp: &mut SubPath) -> Vec<Option<usize>> {
 
 /// Give path `id` the geometry `p` (it stops being a live shape).
 pub(super) fn set_path(d: &mut Document, id: NodeId, p: PathData) {
-    if let Some(NodeKind::Path { path, live, .. }) = d.node_mut(id).map(|n| &mut n.kind) {
+    let Some(n) = d.node_mut(id) else { return };
+    CustomShape::anchors_edited(n);
+    if let NodeKind::Path { path, live, .. } = &mut n.kind {
         *path = p;
         *live = None;
     }

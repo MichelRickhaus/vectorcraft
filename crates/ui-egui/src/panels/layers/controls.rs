@@ -20,7 +20,7 @@ use crate::panel_drag::PanelDrag;
 const RECALL: &str = "ui.layers.recall";
 
 // The footer's actions, in the order given to the bar.
-const DELETE: usize = 0;
+pub(super) const DELETE: usize = 0;
 const NEW_LAYER: usize = 1;
 const NEW_SUBLAYER: usize = 2;
 const MASK: usize = 3;
@@ -450,7 +450,14 @@ pub(crate) fn footer(tree: &DocLayers, ui: &mut Ui, out: &mut Vec<(String, Value
     let new_layer_ok = !new_layer_unlisted(st, false, mods.command && !mods.alt);
     let new_sublayer_ok = !new_layer_unlisted(st, true, false);
     let layers_only = tree.layers_only();
-    let locate_ok = !layers_only || super::rows::locate_layer_listed(tree.doc(), tree.root());
+    let locate_ok = tree.selects_art() && (!layers_only || super::rows::locate_layer_listed(tree.doc(), tree.root()));
+    let rows = listed_highlighted_rows(st);
+    let delete_ok = if rows.is_empty() && st.selection.has_objects_or_guides() {
+        true
+    } else {
+        let targets = if rows.is_empty() { listed_current_layer(st).into_iter().collect() } else { rows };
+        !targets.is_empty() && st.doc.layers.iter().any(|layer| !targets.contains(&layer.id))
+    };
     let root = tree.root();
     let icon = |name: &'static str| IconSpec::svg(IconId::new(name));
     let document = document_hash((st.uid, st.reverts));
@@ -462,12 +469,13 @@ pub(crate) fn footer(tree: &DocLayers, ui: &mut Ui, out: &mut Vec<(String, Value
     let (uid, reverts) = (st.uid, st.reverts);
     let actions = [
         FooterAction::new(icon("trash-2"), tl!("Delete Selection").to_string())
+            .enabled(delete_ok)
             .takes_drops_disabled(true)
             .accepts_drops(move |d: &LayersDrag<RowId>| own(d) && !d.layers().is_empty())
             .also_accepts_drops(move |d: &PanelDrag| d.appearance_for(uid, reverts).is_some()),
         FooterAction::new(icon("dc-new-item"), tl!("Create New Layer").to_string()).enabled(new_layer_ok).accepts_drops(duplicate),
         FooterAction::new(icon("dc-new-sublayer"), tl!("Create New Sublayer").to_string()).enabled(new_sublayer_ok),
-        FooterAction::new(icon("frame"), tl!("Make/Release Clipping Mask").to_string()),
+        FooterAction::new(icon("frame"), tl!("Make/Release Clipping Mask").to_string()).enabled(vectorcraft_engine::cmd::can_toggle_layer_clip(st)),
         FooterAction::new(icon("search"), if layers_only { tl!("Locate Layer").to_string() } else { tl!("Locate Object").to_string() })
             .enabled(locate_ok),
     ];
@@ -530,6 +538,14 @@ fn delete_rows(app: &mut VectorcraftApp, p: &Value) -> Result<Value, String> {
         (None, Some(v)) => row(v).map(|id| vec![id]),
         (None, None) => {
             let rows = listed_highlighted_rows(st);
+            // Selected ruler guides or blends, not the current layer, are what the panel shows
+            // selected: they go as the trash deletes them (#10599). In isolation mode only blends in
+            // the isolated art go this way; guides there are refused below, as before.
+            let isolating = st.isolation.is_some_and(|i| st.doc.node(i).is_some());
+            let guides = !st.selection.guides.is_empty();
+            if rows.is_empty() && !confirmed && (guides || selects_a_blend(st)) && !(isolating && guides) && selected_blends_are_isolated_art(st) {
+                return app.run("edit.clear", json!({}));
+            }
             if rows.is_empty() && st.current_layer().is_some() && listed_current_layer(st).is_none() {
                 return Err("the object is outside the isolated group".into());
             }
@@ -568,6 +584,20 @@ fn delete_rows(app: &mut VectorcraftApp, p: &Value) -> Result<Value, String> {
 fn in_isolated_art(st: &vectorcraft_engine::DocState, id: NodeId) -> bool {
     let root = st.isolation.filter(|i| st.doc.node(*i).is_some());
     root.is_none_or(|r| st.doc.ancestry(id).is_some_and(|a| a.contains(&r)))
+}
+
+/// Whether every selected blend is in the isolated art (always outside isolation mode).
+fn selected_blends_are_isolated_art(st: &vectorcraft_engine::DocState) -> bool {
+    st.selection
+        .objects
+        .iter()
+        .filter(|id| st.doc.node(**id).is_some_and(|n| matches!(n.kind, NodeKind::Blend { .. })))
+        .all(|id| in_isolated_art(st, *id))
+}
+
+/// Whether a blend is selected: the panel shows its spine's row selected.
+fn selects_a_blend(st: &vectorcraft_engine::DocState) -> bool {
+    st.selection.objects.iter().any(|id| st.doc.node(*id).is_some_and(|n| matches!(n.kind, NodeKind::Blend { .. })))
 }
 
 /// The highlighted rows the panel lists: in isolation mode only those in the isolated art.

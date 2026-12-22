@@ -195,10 +195,7 @@ impl Ink {
         match *c {
             Color::Cmyk { c, m, y, k } => Color::cmyk(c, m, y, (k + amount).min(1.0)),
             Color::Gray { k } => Color::gray((k + amount).min(1.0)),
-            _ => {
-                let [r, g, b] = c.to_rgb();
-                Color::rgb((r - amount).max(0.0), (g - amount).max(0.0), (b - amount).max(0.0))
-            }
+            _ => Color::from_display_rgb(c.to_rgb().map(|v| (v - amount).max(0.0))),
         }
     }
 
@@ -279,6 +276,51 @@ impl Ink {
                 let [r, g, b] = self.plane(inks(&Color::Lab { l: lab.l, a: lab.a, b: lab.b })).map(q);
                 [r, g, b, a]
             }
+        }
+    }
+
+    /// Whether this paints one of the ink planes.
+    pub(crate) fn is_plane(self) -> bool {
+        matches!(self.base(), Ink::Cmy | Ink::K)
+    }
+
+    /// The screen colors this plane's are separated from, adjusted the same way.
+    pub(crate) fn screen(self) -> Self {
+        match self {
+            Self::Darkened(_, amount, black) => Self::Darkened(InkSpace::Display, amount, black),
+            _ => Self::Display,
+        }
+    }
+
+    /// The two ink planes with the same source-color adjustment.
+    pub(crate) fn planes(self) -> [Self; 2] {
+        match self {
+            Self::Darkened(_, amount, black) => [Self::Darkened(InkSpace::Cmy, amount, black), Self::Darkened(InkSpace::K, amount, black)],
+            _ => [Self::Cmy, Self::K],
+        }
+    }
+
+    /// Separate premultiplied screen RGBA8 into this ink plane, or paint white with each pixel's
+    /// alpha for black coverage, as placed images do.
+    pub(crate) fn separate(self, pixels: &mut [u8]) {
+        if self.base() == Self::BlackCoverage {
+            for px in pixels.as_chunks_mut::<4>().0 {
+                *px = [px[3]; 4];
+            }
+            return;
+        }
+        let (luts, _) = separation();
+        let lut = &luts[(self.base() == Ink::K) as usize];
+        // Runs of one color convert once.
+        let mut last = ([0; 4], [0; 4]);
+        for px in pixels.as_chunks_mut::<4>().0 {
+            if *px != last.0 {
+                let [.., a] = *px;
+                let un = |v: u8| if a == 0 { 0.0 } else { (f32::from(v) / f32::from(a)).min(1.0) };
+                let [r, g, b] = lut.apply([un(px[0]), un(px[1]), un(px[2])]).map(|v| (v.clamp(0.0, 1.0) * f32::from(a)).round() as u8);
+                last = (*px, [r, g, b, a]);
+            }
+            *px = last.1;
         }
     }
 
@@ -491,6 +533,11 @@ pub(crate) fn black_coverage(pixels: &[u8]) -> Vec<u8> {
 /// each other band (this thread does when that one can't start). Returns the picture and the number
 /// of threads that composed it.
 pub(crate) fn compose(cmy: &[u8], k: &[u8], rich: &[u8], opts: &RenderOptions, threads: u16) -> (Vec<u8>, usize) {
+    compose_as(cmy, k, rich, opts, threads)
+}
+
+/// Compose the ink planes straight into the requested frame pixel storage.
+pub(crate) fn compose_as<P: crate::renderer::FramePixels>(cmy: &[u8], k: &[u8], rich: &[u8], opts: &RenderOptions, threads: u16) -> (P, usize) {
     // With a proof that preserves the numbers, the inks show as the proof's device shows them,
     // and the background as it shows white paper.
     let lut = match crate::proof::preserving(opts) {
@@ -506,13 +553,13 @@ pub(crate) fn compose(cmy: &[u8], k: &[u8], rich: &[u8], opts: &RenderOptions, t
     let bg = opts
         .background
         .map(|b| (premultiplied(Ink::Cmy.fixed8(b)), premultiplied(Ink::K.fixed8(b)), premultiplied(crate::proof::under_art(opts, b))));
-    let mut out = vec![0; cmy.len().min(k.len()) / 4 * 4];
-    let pixels = out.len() / 4;
+    let pixels = cmy.len().min(k.len()) / 4;
+    let mut out = P::blank(pixels);
     let bands = (pixels / BAND_PIXELS).clamp(1, usize::from(threads).max(1));
     // A proof shows its device's black, not Appearance of Black's rich black.
     let rich_black = needs_black_coverage(opts);
     let size = pixels.div_ceil(bands).max(1) * 4;
-    let used = write_bands(&mut out, size, |at, part| {
+    let used = write_bands(out.bytes_mut(), size, |at, part| {
         let end = at + part.len();
         let coverage = if rich_black { rich.get(at / 4..).unwrap_or_default() } else { &[] };
         compose_band(part, &cmy[at..end], &k[at..end], &lut, bg, coverage);
@@ -961,6 +1008,21 @@ pub fn display_inks(inks: [f32; 4]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A shadow darkened from an RGB or Lab color shows that much less of each display channel,
+    /// also under a working RGB space other than sRGB.
+    #[test]
+    fn a_darkened_color_shows_as_worked_out_under_a_wide_working_space() {
+        use vectorcraft_color::cms;
+        let settings = cms::ColorSettings { rgb: cms::PROPHOTO_RGB.into(), ..Default::default() };
+        cms::with_active(std::sync::Arc::new(Cms::new(&settings).unwrap()), || {
+            for c in [Color::rgb(0.5, 0.3, 0.4), Color::lab(60.0, 30.0, 20.0)] {
+                let want = c.to_rgb().map(|v| (v - 0.2).max(0.0));
+                let got = Ink::darkened_color(&c, 0.2, false).to_rgb();
+                assert!((0..3).all(|i| (got[i] - want[i]).abs() < 1.0 / 255.0), "{c:?}: {got:?}, not {want:?}");
+            }
+        });
+    }
 
     #[test]
     fn parallel_cmyk_conversion_matches_serial_with_and_without_alpha() {

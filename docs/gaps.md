@@ -154,6 +154,51 @@ one agent, estimated unless marked; calibration in
 [target-app-parity.md](target-app-parity.md#calibration). **Beta** marks the gaps that must close before the beta
 stage ([ROADMAP.md](../ROADMAP.md)).
 
+## Current gap triage (2026-12-22)
+
+The [requested feature cohort](target-app-parity.md#requested-feature-cohort)
+has seven closed reports and two partial implementations. The entries below
+record remaining user-visible work and its existing issue or PR. The ranked
+table and estimates retain their earlier scoring basis.
+
+| Area | Current gap | Existing work |
+|---|---|---|
+| G1, G9 | Confirm the reported layer structure mismatch in real Illustrator import. The normal import of the reported artwork kept 14 top-level layers in the latest recorded retest; the reported 109-layer result was not reproduced. | [#951](https://github.com/storytold/vectorcraft/issues/951) remains open. |
+| G12 | Global transparency grid appearance exists. Its default visibility is separate from its appearance. | [#11977](https://github.com/storytold/vectorcraft/pull/11977) merged; [#10358](https://github.com/storytold/vectorcraft/pull/10358) open. |
+| G6, G12 | The SVG Source panel accepts selected attributes and ordinary path geometry. Full XML document editing remains open. | [#6410](https://github.com/storytold/vectorcraft/issues/6410), with merged partial features [#11963](https://github.com/storytold/vectorcraft/pull/11963) and [#12940](https://github.com/storytold/vectorcraft/pull/12940). |
+| G12 | Confirm remaining Paragraph panel docking and shortcut symptoms on the reporter's configuration. Empty numeric dropdowns were corrected in shared controls. | [#13406](https://github.com/storytold/vectorcraft/issues/13406); shared [#10346](https://github.com/storytold/craft-libs/pull/10346) and [#10357](https://github.com/storytold/craft-libs/pull/10357) merged and pinned. |
+| G1, G12 | Locate Object needs confirmation on the reporter's offscreen selection and panel layout. | [#13273](https://github.com/storytold/vectorcraft/issues/13273); merged interaction regression [#13466](https://github.com/storytold/vectorcraft/pull/13466) with fixture correction [#13492](https://github.com/storytold/vectorcraft/pull/13492). |
+| G6 | Direct spreadsheet workbook input and dedicated print-merge layout remain. CSV/TSV data sets and Actions Batch data set sources already support bulk personalization. | [#6029](https://github.com/storytold/vectorcraft/issues/6029); existing shared workbook integration is queued. |
+| G3 | The Materials menu opens its panel, with base material controls. An expanded material catalog remains in review. | [#13072](https://github.com/storytold/vectorcraft/pull/13072) open. |
+| G4 | Variable-font CFF2 export and additional font picker and Retype panel work are in review. | [#13020](https://github.com/storytold/vectorcraft/pull/13020), [#13443](https://github.com/storytold/vectorcraft/pull/13443), [#13449](https://github.com/storytold/vectorcraft/pull/13449), [#13462](https://github.com/storytold/vectorcraft/pull/13462) open. |
+| G12 | The profile default Fill and Stroke glyph remains in review. | [#13389](https://github.com/storytold/vectorcraft/issues/13389), [#13498](https://github.com/storytold/vectorcraft/pull/13498) open. |
+
+Individual follow-up work is tracked in the issue queue. The
+[open PR snapshot](roadmap.md#open-work-snapshot-2026-12-22-utc) separates
+implementation in review from features already on main. A fix merged to main
+may still require current-build or platform validation.
+
+### Current performance evidence (G15)
+
+- **Current candidate evidence (2026-12-22, 0.28.0 RC20):** the packaged `vectorcraft-cli perf`
+  run at 1,000 synthetic paths meets all ten listed budgets. Across three 50,000-path runs without
+  a busy-machine warning, warm render measurements are 103.69–104.28 ms for fit page (100 ms budget),
+  102.35–106.97 ms for background pan refresh (100 ms), and 20.36–22.36 ms at 400% zoom (16 ms).
+  In-memory native-format loading takes 332.57–361.70 ms (300 ms). Two paired 0.27.0 runs measure
+  99.89–100.60, 98.72–100.14, 21.52–22.26 and 337.33–345.39 ms respectively. The lower-load pair
+  reports about four busy cores out of sixteen for each release. Both releases exceed some
+  large-document budgets. A separate reversed pair reports a busy-machine warning, so its timings
+  are excluded. The listed measurements describe synthetic CPU rendering and format loading.
+  Native input and display timing, independent idle repeats and the cause of the budget misses
+  remain open.
+
+- **Canvas architecture (2026-12-22):** the native active canvas uses a newest-pending render
+  worker and reprojects the latest completed image as the view changes. Lightweight frame updates
+  and patches can still run synchronously. The browser retains its reproject-until-still fallback.
+  Native presentation cadence and tearing on high-refresh displays, the time spent applying patches
+  and uploading textures, and the affected Intel and discrete-GPU reports need independent
+  measurements. The feature depth estimates remain historical.
+
 ## Ranked
 
 | Rank | Gap | Hours | Beta | Doc |
@@ -279,6 +324,7 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
 
 ## G9 Illustrator `.ai` and EPS files from real users
 
+- **Done (#6756, 2026-11-12):** type in a static font whose PostScript name is also an installed variable font's named instance's (a static `Montserrat-Regular.ttf` beside the variable Montserrat) writes that instance's design-space setting and the variable font's version into the saved `.ai`. The app that opens the file takes the name for the instance. Its open result is not checked in this repository. VectorCraft reopens such type in the variable font, and the save reports that as lost attributes. Test `ai_editing::tests::a_static_font_named_like_a_variable_instance_names_the_instance`. Estimate unchanged.
 - **Done (#6740, 2026-11-13):** PDF import preserves Type 3 font text runs as named groups `<g>` when drawn as outlines or color graphics, and reconstructs live text objects in `TextAs::Text` mode when `/ToUnicode` exists and the font is not a colour font (`TextAs::Outlines` produces grouped outlines; `crates/pdf/src/tests/text_placement.rs`). Scores and estimates unchanged.
 
 - **Done (#6388, 2026-11-10):** a saved `.ai`'s text document names, for type in a variable font, where in the font's design space it is set (each axis, the named instance's or the run's own setting) and the font's version, so Montserrat Bold no longer opens as the font's default instance (Thin); two settings of one font are two fonts of the set. Test `ai_editing::tests::variable_font_instances_name_their_design_space`. The PDF part's font naming (#4548) remains with craft-libs. Estimate unchanged.
@@ -402,7 +448,7 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
   up with the file's size, and blends inside a symbol's art don't count toward a blend whose keys show it.
 - **Missing:** a corpus of real-world SVG/PDF/EPS files; more Affinity versions and platforms (51 pinned files
   now, including 28 original Affinity 3.2.3 feature probes; large interacting documents and complex typography
-  missing); Windows, Linux and browser QA by hand; packaging polish (Homebrew cask #588, Flathub #554).
+  missing); Windows, Linux and browser QA by hand; packaging polish (Flathub #554).
 - **Impact:** unknown failures on users' files.
 - **Estimate:** 30–50 h (the corpus and QA part blocks beta).
 
@@ -612,20 +658,11 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
 - **Done (2026-10-21, #394):** General › Constrain Angle turns the arrow keys' axes (guides stay on the page's), holds Shift drags of the Selection, Direct Selection, Free Transform, Slice Selection, Reshape and Measure tools and the Pen's handles to the turned axes, and new rectangles, rounded rectangles, ellipses, grids, point and area type, Shift-drawn polygons and stars and the shape size dialogs are drawn along it with their bounding box turned; 0° and whole turns are exactly as before, quarter turns exact (<https://helpx.adobe.com/illustrator/desktop/manage-objects/arrange-objects/rotate-objects-by-specific-angles.html>). Flares and the Pen's new paths are not turned yet. Estimate unchanged. **2026-10-24:** General › Corner Radius is the Rounded Rectangle tool's radius: the tool takes the preference when chosen and when it changes while the tool is active (or lent a selection tool for a drag), and the radius ↑/↓ set while drawing one, or a Tool Options value, becomes the preference, clamped to its 0–1296 pt range (<https://helpx.adobe.com/illustrator/using/drawing-simple-lines-shapes.html>). Estimate unchanged.
 - **Done (2026-10-17):** Background Export shows its progress in a dialog with Cancel and Continue in Background (#2564), on the shared cancel token (#2546); a cancelled export writes no file. Save As, Export for Screens and Export Selection don't show it yet. Estimate unchanged. **2026-11-06:** opening a file that takes longer than 0.4 s shows a progress window too, with a moving bar, Cancel and Continue in Background (part of #5930); Save and Place still show only the status bar's spinner. Estimate unchanged. **2026-11-15:** a save that runs in the background shows in that window too, with a moving bar, Cancel (the file stays as it was and the document stays modified) and Continue in Background (`file.cancelSave`, `file.saveInBackground`); Place still shows only the spinner. Estimate unchanged. **2026-11-19:** placing a file that takes longer than 0.4 s shows a progress window too, with the file name, an indeterminate moving bar and Cancel (Esc; `file.cancelPlace`: the file isn't placed and the document stays unmodified; part of #5930). Estimate unchanged.
 - **Done:** quick Image Trace presets trace at once and leave the panel as it was; the Image Trace button (Control bar, Properties) opens the controls with Threshold and Advanced (Paths, Corners, Noise), as the public documentation describes (<https://helpx.adobe.com/illustrator/using/image-trace-results-optimization.html>). Other context-specific Properties gaps remain.
-- **Done (2026-10-31, #394):** Units › East Asian Type is read, and Q and Ha are units. 1 Q and 1 Ha are each a
-  quarter of a millimetre (0.709 pt), the Japanese typesetting units: the [Illustrator Scripting Guide's
-  Measurement Units table](https://ai-scripting.docsforadobe.dev/scripting/measurementUnits/) gives 0.709 pt per Q
-  (its "0.23 millimeter" is a slip: 0.709 pt is 0.25 mm, [the metric quart](https://en.wikipedia.org/wiki/Metric_typographic_units)),
-  [InDesign's unit notation table](https://helpx.adobe.com/in/indesign/desktop/layout-and-grid-tools/rulers-and-measure-tools/change-ruler-measurement-units.html)
-  lists `q` and `h` as the Q and Ha suffixes a field takes, and Ha is the same length as Q, used for spacing
-  instead of type size ([Toshi Omagari on Q and Ha](https://tosche.net/jp/blog/font-size-in-the-metric-system)). The
-  public pages do not say which fields follow East Asian Type, so no field uses it yet (that waits for a source). It offers Points,
-  Picas, Inches, Millimeters, Centimeters, Pixels, Feet & Inches, Meters, Yards, Feet, Q and Ha (`unitsAsianType`,
-  Points by default); only
-  it lists Q and Ha, not the rulers, Document Setup or
-  the other Units preferences. The model stays in points; any length field reads `13q` or `13h` (`Ha`, `H`) with or
-  without a space. Not done: no field shows in it (it waits for a source). Tests `east_asian_*` and `q_and_ha_*` in
-  `crates/doc` and `crates/engine`. Estimate unchanged.
+- **Units for Japanese typography (#394):** Preferences › Units › Type offers Q for the font size field in Character, Properties,
+  the Control bar and the contextual task bar. A workspace Type override takes precedence when set.
+  East Asian Type sets Leading in Character and Properties and offers Q and Ha. Type sizes and leading are stored
+  in points. Both Q and Ha are a quarter of a millimeter.
+  [Japanese typography guide, pp. 4 and 6](https://download.adobe.com/pub/adobe/jp/pdf/2604/Ai_Mojikumi_Guide.pdf#page=4).
 - **Audited (2026-10-30, #394):** every Preferences dialog option but four is read by shipped code,
   by its field or its key; Highlight Alternate Glyphs (the canvas's render options), Real-time Drawing and Editing
   (tool previews wait for the commit), Show Tool Tips, Anti-aliased Artwork, Use Precise Cursors and Devices ›
@@ -786,7 +823,8 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
   ([public source](https://helpx.adobe.com/vn_vi/illustrator/how-to/modern-logo-design.html); reflected copies are not
   taken, VectorCraft's own rule);
   with one such object or group selected with the Selection tool, the objects Start Global Edit would take are
-  highlighted on the canvas before it starts (`selecting_one_object_highlights_the_similar_objects_before_global_edit_starts`);
+  highlighted on the canvas before it starts (`selecting_one_object_highlights_the_similar_objects_before_global_edit_starts`),
+  unless Preferences › Selection & Anchor Display › Highlight Similar Objects is off;
   dynamic symbols (#4938): Symbol Options › Symbol Type (Dynamic Symbol / Static Symbol; `type` on
   `symbol.new` / `symbol.options` / `symbol.list`), an instance's own fill, stroke, opacity and blend for an
   object of a dynamic symbol's art (`symbol.instance.setAppearance`, by child-index path), drawn and exported
@@ -795,12 +833,13 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
   symbol static drops them; stored in the native format.
   Color eyedropper for scatter, art and pattern brushes (Hue Shift colorization; samples canvas art);
   symbol libraries ([public source](https://helpx.adobe.com/illustrator/desktop/manage-objects/traces-mockups-symbols/create-or-import-symbol-libraries.html)): Window › Symbol Libraries and the Symbols panel's Symbol
-  Libraries Menu open each library in a library panel of its own (seven original libraries generated in code,
+  Libraries Menu open each library in a library panel of its own (twenty-two original libraries generated in code,
   Basic Shapes, UI Frames with default 9-slice guides on Panel, Button and Bar, Map Markers with Pin,
   Flag, Crosshair and Checkpoint, Inventory Icons with Sword, Shield, Potion, Key and Gem, Skill Icons with
   Attack, Defend, Heal, Buff and Ult, Weather Icons with Sun, Moon, Cloud, Rain, Thunder and Snow, Nature Icons with Leaf, Flower, Tree,
-  Mountain and Wave, and Media Controls with
-  Play, Pause, Stop, Skip Next, Shuffle and Repeat; User Defined; Other
+  Mountain and Wave, Media Controls with Play, Pause, Stop, Skip Next, Shuffle and Repeat, Currency Tokens, World Props,
+  Party Roles, Loot Chests, Resource Nodes, Quest Marks, Status Pips, Vehicle Icons, Dialogue UI, Crafting Stations,
+  Arrow Marks, UI Badges, Hazard Signs and Tool Icons; User Defined; Other
   Library… reads the symbols of any document VectorCraft opens); a click
   adds a symbol to the document's Symbols with its Symbol Options and the resources it uses, as one undo
   step, and dragging one onto the canvas also places it; Save Symbols / Save Symbol Library writes the
@@ -809,8 +848,8 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
   libraries ([public source](https://helpx.adobe.com/illustrator/desktop/paint-and-fill/apply-and-edit-strokes/create-new-brush-libraries.html),
   [import](https://helpx.adobe.com/illustrator/desktop/paint-and-fill/apply-and-edit-strokes/import-brushes-from-brush-libraries-or-other-files.html)):
   Window › Brush Libraries and the Brushes panel's Brush Libraries Menu open each library in a library panel of
-  its own (twenty original libraries generated in code: Art Ribbons, Ink and Wash, Calligraphic Nibs, Pressure Sensitive, Bristle Brushes (one
-  bristle brush for each tip shape), Paint, Pattern Borders, Decorative (Leaf Vine, Blossom Chain, Pennant Garland and Lantern String pattern brushes), Ornamental, Scatter Shapes, Stipple (Fine, Dense, Soft and Bold dot textures), Game Trails, Energy Beams, Dry Media (grainy chalk, pencil, crayon and charcoal art brushes), Tech Circuit (Circuit Trace, Bus Lines and Terminal Nodes), Engraving (Fine, Dense, Tapered and Broken Hatching), Arrows (Solid, Open, Double, Chevron and Dashed Arrow), Image Brush, Artistic Brushes and Vector Packs; User Defined; Other Library… reads the brushes of any document VectorCraft opens); a
+  its own (twenty-one original libraries generated in code: Art Ribbons, Ink and Wash, Calligraphic Nibs, Pressure Sensitive, Bristle Brushes (one
+  bristle brush for each tip shape), Paint, Pattern Borders, Decorative (Leaf Vine, Blossom Chain, Pennant Garland and Lantern String pattern brushes), Ornamental, Scatter Shapes, Stipple (Fine, Dense, Soft and Bold dot textures), Game Trails, Energy Beams, Dry Media (grainy chalk, pencil, crayon and charcoal art brushes), Impact Bursts (Star Burst, Ring Shock, Slash Arc, Spark Fan, Debris Spray and Crack Line), Tech Circuit (Circuit Trace, Bus Lines and Terminal Nodes), Engraving (Fine, Dense, Tapered and Broken Hatching), Arrows (Solid, Open, Double, Chevron and Dashed Arrow), Image Brush, Artistic Brushes and Vector Packs; User Defined; Other Library… reads the brushes of any document VectorCraft opens); a
   click adds a
   brush to the document's Brushes with the patterns, symbols and other resources its art uses, as one undo
   step (applied to the selected paths in the same step), dragging one onto a path adds and applies it and
@@ -833,8 +872,7 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
   painted with the texture effects, and Paper Cutouts with six original layered-paper styles, two colored cut edges
   and crisp cast shadows; User Defined; Other Library…; `graphicStyle.libraries`,
   `graphicStyle.addFromLibrary`).
-- **Missing:** more built-in brush libraries beyond the fourteen shipped (and further graphic-style libraries beyond the twelve shipped, and further symbol libraries beyond Basic
-  Shapes, UI Frames, Map Markers, Inventory Icons, Skill Icons and Weather Icons; original, generated in code, never Adobe's); dynamic symbols' `.ai` read and write.
+- **Missing:** more built-in brush libraries beyond the twenty-one shipped (and further graphic-style libraries beyond the twelve shipped, and further symbol libraries beyond the twenty-two shipped; original, generated in code, never Adobe's); dynamic symbols' `.ai` read and write.
 - **Estimate:** 3–13 h (estimated).
 
 ## G3 3D and Materials
@@ -845,7 +883,7 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
   ray-traced rendering, exact visibility for intersecting and concave surfaces, Turntable, and in
   3D export the graphics on Revolve's side, materials and shading (graphics on planes and Extrude & Bevel's caps
   are exported as textures).
-- **Impact:** specialist; Materials is the one menu stub left.
+- **Impact:** specialist. Materials opens the panel; the expanded material catalog remains in review ([#13072](https://github.com/storytold/vectorcraft/pull/13072)).
 - **Estimate:** 25–45 h; plan in `plan/` before coding.
 
 ## G7 Views and windows
@@ -966,12 +1004,13 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
 ## G16 Localization: remaining language work
 
 - **Evidence (2026-11-06):** Hindi (`hi`): 7,877-row machine-assisted catalog, zero/one singular plurals, desktop font fallback and optional Devanagari craft-fonts fallback; all 55 translation tests pass; native review and a web font remain; scores and estimates unchanged. See [Hindi notes](localization-hi.md).
+- **Evidence (2026-12-08):** Tamil (`ta`): 11,075-row catalog (5,194 rows from the craft-i18n Tamil catalogs, the rest AI-assisted), reviewed in the running app by native speakers, with the 167 rows the European catalogs gained and the 13 rows main's tests asked for reviewed by a native speaker on 2026-12-08; Tamil font names in the desktop font list; the web fetches Noto Sans Tamil when the interface needs it; scores and estimates unchanged.
 
 - **Evidence:** Brazilian Portuguese catalog complete under the tests (menus, literals, messages; one|other plurals; #1914). Vietnamese catalog complete under the tests (menus, literals, messages; one plural form). Czech render-site bypasses reduced in file dialogs, diagnostics, preset names and contributor tooltips; gradient grammar and printer-mark context corrected (see [localization-parity.md](localization-parity.md)). Native review and the remaining missing-language work remain.
 
 - **Missing:** right-to-left interface layout and native review for Arabic; current gaps in other catalogs and native
-  review; Hindi wording/layout review. The web build fetches NanumGothic for Korean and Noto Sans
-  Devanagari for Hindi and Noto Sans Gujarati for Gujarati when the interface needs them
+  review; Hindi wording/layout review. The web build fetches NanumGothic for Korean, Noto Sans
+  Devanagari for Hindi, Noto Sans Gujarati for Gujarati and Noto Sans Tamil for Tamil when the interface needs them
   (`crates/text/web-fonts.txt`, `demand`).
   Hindi now has a catalog and the pinned egui fork shapes Devanagari. Indonesian already has a
   catalog (see [localization-parity.md](localization-parity.md)); it is not an absent language.
@@ -1046,7 +1085,7 @@ macOS cursor delivery (#2292) is narrowed to a native host adapter using the exi
 
 ## G19 Accessibility
 
-- **Partial coverage.** AccessKit is on by default for egui widgets. The canvas describes selected artwork and announces selection changes. A headless test checks the AccessKit tree of each built-in panel body across three documents with a selected rectangle, selected point type or pattern editing active. In those states, the controls shown have names, and each field, slider and stepper reports its value. The test does not cover other panel states, such as Links rows for placed images. It also does not cover library or plug-in panels. Manual checks with VoiceOver, Narrator or Orca remain open, along with keyboard-only canvas operation and high contrast.
+- **Partial coverage.** AccessKit is on by default for egui widgets. The canvas describes selected artwork and announces selection changes. A headless test checks the AccessKit tree of each built-in panel body across three documents with a selected rectangle, selected point type or pattern editing active. In those states, the controls shown have names, and each field, slider and stepper reports its value. The test does not cover other panel states, such as Links rows for placed images. It also does not cover library or plug-in panels. Manual checks with VoiceOver, Narrator or Orca remain open, along with keyboard-only canvas operation and following the system's contrast setting automatically (Preferences › User Interface › Contrast offers a manual High choice).
   Illustrator's own accessibility is limited, so this is mostly beyond parity.
 - **Done:** PDF export writes `/ViewerPreferences << /DisplayDocTitle true >>` when File Info has a Document Title (or an explicit export title is supplied), so viewers and accessibility checkers use that title instead of the file name (#3646). It writes the document language chosen in Document Setup as the catalog's `/Lang` (its BCP 47 tag, `en-US` by default) and the XMP packet's `dc:language`, so screen readers and checkers know the language (#3644). Tagged PDF (structure tree, `/MarkInfo`) is still missing (#3643).
 - **Estimate:** 15–25 h.
@@ -1088,6 +1127,7 @@ trap, and the defaults (0.25 pt, 100%, 40%) are VectorCraft's own, the pages giv
 
 | Date | Change | Summary |
 |---|---|---|
+| 2026-12-08 | minor | Tamil (`ta`): 11,075-row catalog (5,194 rows from the craft-i18n Tamil catalogs, the rest AI-assisted), reviewed in the running app by native speakers, with the 167 rows the European catalogs gained and the 13 rows main's tests asked for reviewed by a native speaker on 2026-12-08; Tamil font names in the desktop font list; the web fetches Noto Sans Tamil when the interface needs it; scores and estimates unchanged |
 | 2026-11-29 | minor | G17: live-effect plug-ins show overlays on the canvas (`f32-polylines`), never exported or hit-tested; ABI, render and headless canvas regressions. No entry closed, estimates unchanged. |
 | 2026-12-02 | minor | G16: Web: Gujarati can be selected as the interface language; the web fetches Noto Sans Gujarati when the interface needs it (`crates/text/web-fonts.txt`, `demand`), as it does Noto Sans Devanagari for Hindi. Status/error messages remain partial. Scores and estimates unchanged. |
 | 2026-12-02 | minor | G4 type: Language packs UI (#4936): Edit › Preferences › Language Packs lists the installed packs and the packs on the downloadable list (size, spelling, hyphenation, licence) with Install, Remove, progress and errors; a dismissible missing-pack bar over the canvas offers Install when the downloaded list has a pack for a document language without a dictionary, or Get Language Pack before the list is fetched; `proof.packs` reports `missing`; only the person's own click turns downloading on; not on the web (craft-libs#745); scores and estimates unchanged. |
@@ -1109,6 +1149,7 @@ trap, and the defaults (0.25 pt, 100%, 40%) are VectorCraft's own, the pages giv
 | 2026-11-19 | minor | G12: Brushes panel item right-click context menu offering Brush Options…, Duplicate Brush, and Delete Brush (disabled if the last remaining brush); right-clicking an unselected brush selects it first, and right-clicking within a multi-selection preserves it offering Duplicate Brushes / Delete Brushes; headless tests in `crates/ui-egui/src/panels/brushes/tests.rs`; scores and estimates unchanged. |
 | 2026-11-19 | minor | G12: Links panel row context menu (Relink…, Go To Link, Update Link, Edit Original, Show in Folder, Embed Image / Unembed…); right-clicking an unselected link row selects it first, and right-clicking within a multi-selection preserves it; headless tests in `crates/ui-egui/src/panels/tests_links.rs`; scores and estimates unchanged. |
 | 2026-11-18 | minor | G12: Layers panel context menu on guide rows (Release Guide, Duplicate, Delete Guide, Lock/Unlock, Hide/Show); regression tests in `crates/ui-egui/src/panels/layers/tests.rs`; scores and estimates unchanged. |
+| 2026-11-12 | minor | G9: `.ai` save: type in a static font whose PostScript name is also an installed variable font's named instance's names that instance's design vector and the variable font's version in the saved `.ai` (#6756). Estimate unchanged. |
 | 2026-11-12 | minor | G8 / #4569: file-font ownership and reclaimable admission implementation; regression sources added, compilation and runtime proof pending. Scores and estimates unchanged. |
 | 2026-11-18 | minor | G4 type: Retype phase 1 (#4934), `type.retype` for outlined text that exactly matches an available font; near matches, the ranked font list and images remain. Scores and estimates unchanged |
 | 2026-11-18 | minor | Production Preflight: output-aware fonts, text overflow, linked files and effective image resolution, clickable findings and automatic rechecking; scores and estimates unchanged. See [production-preflight.md](production-preflight.md) for scope and limits. |

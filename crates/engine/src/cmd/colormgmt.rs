@@ -12,6 +12,7 @@
 //! Settings set them. A document drawn while another is in front draws through its own profiles
 //! ([`doc_cms`]).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -20,10 +21,12 @@ use vectorcraft_color::cms::{self, ColorSettings, Intent, Model, Policy, ProofTa
 use vectorcraft_color::recolor::Neutral;
 use vectorcraft_color::{Color, Paint};
 use vectorcraft_doc::ColorMode;
+use vectorcraft_doc::dimension::DimensionInk;
 use vectorcraft_render::proof;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::EngineError;
+use super::dimension::cmyk_ink;
 use super::{CommandSpec, Result, Session, always, bad, cmd, color_value, has_doc, switch_or, targets, text_param};
 
 pub mod proof_file;
@@ -32,6 +35,30 @@ pub mod proof_file;
 /// to `Document::color_profiles` on load).
 pub const PROFILES_KEY: &str = vectorcraft_doc::profiles::LEGACY_PROFILES_KEY;
 
+/// English command warning and desktop message catalog key for an unmeasurable black point.
+pub const CMYK_BPC_WARNING: &str =
+    "CMYK colors were converted without black-point compensation because a profile's black point could not be measured.";
+
+/// Whether prepared image samples are display sRGB or already use the document's working RGB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum ImageSampleSpace {
+    Display,
+    Raw,
+}
+
+impl ImageSampleSpace {
+    pub(super) fn from_working(working: bool) -> Self {
+        if working { Self::Raw } else { Self::Display }
+    }
+
+    pub(super) fn color(self, rgb: [f32; 3]) -> Color {
+        match self {
+            Self::Display => Color::from_display_rgb(rgb),
+            Self::Raw => Color::rgb(rgb[0], rgb[1], rgb[2]),
+        }
+    }
+}
+
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         cmd!(
@@ -39,7 +66,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Color Settings…",
             ["Edit"],
             Some("Cmd+Shift+K"),
-            "{rgb?: profile, cmyk?: profile (built in: \"VectorCraft Generic CMYK (SWOP-like)\" (default), \"VectorCraft Coated CMYK (FOGRA51)\" and \"VectorCraft Uncoated CMYK (FOGRA52)\" (computed from Fogra's characterization data), \"Device CMYK (uncalibrated)\"), intent?: \"perceptual\"|\"relative\"|\"saturation\"|\"absolute\", bpc?: bool, rgbPolicy?: \"off\"|\"preserveEmbedded\"|\"convert\", cmykPolicy?: \"off\"|\"preserveEmbedded\"|\"convert\"|\"preserveNumbers\", askMismatchOpen?: bool, askMismatchPaste?: bool, askMissingOpen?: bool (all false by default)} set the working spaces, the color management policies and the Ask boxes → {rgb, cmyk, intent, bpc, rgbPolicy, cmykPolicy, askMismatchOpen, askMismatchPaste, askMissingOpen, profiles: [{name, kind, builtin}]}. With askMismatchOpen or askMissingOpen on, the desktop app's File › Open asks what to do when the profile of a document's color mode is not the working space, or it has none (document.open takes the answer as profileChoice; it never asks); with askMismatchPaste on, Paste asks whether colors copied from a document with another profile keep their numbers or convert (edit.paste takes it as profileMismatch; see clipboard.profileMismatch). A policy decides what opening a document (document.open, file.newFromTemplate, file.revert) does with an RGB or CMYK profile it is tagged with that is not the working space: preserveEmbedded (default) keeps it; off and preserveNumbers take it off and keep the color numbers; convert converts the colors of that model into the working space with the intent and bpc and takes it off. The open reply's warnings name each profile taken off or converted, and a document a policy changed opens with unsaved changes. The desktop app and vectorcraft-cli keep them in `Color Settings.json` next to the preferences and use them again at the next start (not with VECTORCRAFT_NO_PREFS); saved settings naming a profile that is gone leave the defaults",
+            "{rgb?: profile, cmyk?: profile (built in: \"VectorCraft Generic CMYK (SWOP-like)\" (default), \"VectorCraft Coated CMYK (FOGRA51)\" and \"VectorCraft Uncoated CMYK (FOGRA52)\" (computed from Fogra's characterization data), \"Device CMYK (uncalibrated)\"), intent?: \"perceptual\"|\"relative\"|\"saturation\"|\"absolute\", bpc?: bool, rgbPolicy?: \"off\"|\"preserveEmbedded\"|\"convert\", cmykPolicy?: \"off\"|\"preserveEmbedded\"|\"convert\"|\"preserveNumbers\", askMismatchOpen?: bool, askMismatchPaste?: bool, askMissingOpen?: bool (all false by default)} set the working spaces, the color management policies and the Ask boxes → {rgb, cmyk, intent, bpc, rgbPolicy, cmykPolicy, askMismatchOpen, askMismatchPaste, askMissingOpen, profiles: [{name, kind, builtin}]}. With askMismatchOpen or askMissingOpen on, the desktop app's File › Open asks what to do when the profile of a document's color mode is not the working space, or it has none (document.open takes the answer as profileChoice; it never asks); with askMismatchPaste on, Paste asks whether colors copied from a document with another profile keep their numbers or convert (edit.paste takes it as profileMismatch; see clipboard.profileMismatch). A policy decides what opening a document (document.open, file.newFromTemplate, file.revert) does with an RGB or CMYK profile it is tagged with that is not the working space: preserveEmbedded (default) keeps it; off and preserveNumbers take it off and keep the color numbers; convert converts the colors of that model into the working space with the intent and bpc and takes it off. The open reply's warnings name each profile taken off or converted and report skipped black-point compensation. A document a policy changed opens with unsaved changes. The desktop app and vectorcraft-cli keep them in `Color Settings.json` next to the preferences and use them again at the next start (not with VECTORCRAFT_NO_PREFS); saved settings naming a profile that is gone leave the defaults",
             always,
             color_settings
         ),
@@ -513,7 +540,7 @@ pub(super) fn record_new_art_colors(s: &mut Session, before: vectorcraft_tools::
             if let Some(e) = st.history.undo.last_mut() {
                 e.recost_paints();
             }
-            st.history.trim();
+            st.trim_history();
         }
     }
     Ok(())
@@ -535,9 +562,16 @@ fn convert_new_art_colors(s: &mut Session, mode: ColorMode, intent: Option<Inten
     let bases = global_bases(d);
     let conv = mode_converter(mode, intent, grays);
     let mut f = |col: &Color, link: proof::Link| mode_color(col, link, &bases, &conv);
-    map_paint_colors(&mut s.paint.fill, &mut f);
-    map_paint_colors(&mut s.paint.stroke, &mut f);
-    if let Some(a) = s.paint.appearance.as_mut() {
+    for (fill, paint) in [(true, &mut s.paint.fill), (false, &mut s.paint.stroke)] {
+        let before = paint.clone();
+        map_paint_colors(paint, &mut f);
+        if *paint != before {
+            for kept in s.paint.patterns.kept_paints_mut(fill) {
+                map_paint_colors(kept, &mut f);
+            }
+        }
+    }
+    let mut convert_template = |a: &mut vectorcraft_doc::Appearance| {
         for it in &mut a.items {
             let paint = match it {
                 vectorcraft_doc::AppearanceItem::Fill(l) => &mut l.paint,
@@ -546,6 +580,15 @@ fn convert_new_art_colors(s: &mut Session, mode: ColorMode, intent: Option<Inten
             map_paint_colors(paint, &mut f);
         }
         map_effect_colors(a, &mut f);
+    };
+    if let Some(a) = &mut s.paint.appearance {
+        let before = a.clone();
+        convert_template(a);
+        if *a != before {
+            for kept in s.paint.patterns.kept_templates_mut() {
+                convert_template(kept);
+            }
+        }
     }
     Ok(())
 }
@@ -610,19 +653,21 @@ fn mode_color(col: &Color, link: proof::Link, bases: &BTreeMap<String, Color>, c
 /// swatch becomes the converted swatch's color at its tint. Document Color Mode and
 /// `document.open {colorMode}` both convert this way.
 pub(crate) fn set_color_mode(d: &mut vectorcraft_doc::Document, mode: ColorMode, convert: bool, intent: Option<Intent>, grays: Grays) -> usize {
+    let initialize_dimension_inks = d.color_mode == ColorMode::Rgb && mode == ColorMode::Cmyk;
     d.color_mode = mode;
     if !convert {
         return 0;
     }
     let conv = mode_converter(mode, intent, grays);
-    let changed = convert_colors(d, &conv);
+    let changed = convert_colors(d, &conv, initialize_dimension_inks);
     convert_style_colors(d, &conv);
+    convert_normal_character_color(d, &conv);
     changed
 }
 
 /// Every color of `d` that [`set_color_mode`] converts, converted with `conv` → how many colors of
 /// the art changed, as [`set_color_mode`] counts them.
-fn convert_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Color) -> usize {
+fn convert_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Color, initialize_dimension_inks: bool) -> usize {
     for sw in d.swatches_iter_mut() {
         match &mut sw.paint {
             Paint::Solid { color, .. } => *color = conv(color),
@@ -659,7 +704,7 @@ fn convert_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Co
         .chain(d.graph_designs.iter_mut().map(|g| &mut g.art))
         .chain(patterns.flat_map(|p| &mut p.art))
     {
-        map_art_colors(Arc::make_mut(a), &mut count, &brush_colors);
+        map_art_colors(Arc::make_mut(a), &mut count, conv, &brush_colors, initialize_dimension_inks);
     }
     // The reply counts the colors of the document's art only, not those of the graphic styles and brushes.
     let in_art = changed.get();
@@ -678,7 +723,7 @@ fn convert_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Co
     // it matches (a tint of a global swatch included), so the key still matches the converted art;
     // a key that matches no art color converts on its own.
     let in_styles = changed.get();
-    let mut keys = false;
+    let brush_metadata_changed = Cell::new(false);
     for b in &mut brushes {
         let old_key = match b.kind.colorization() {
             vectorcraft_brush::Colorization::HueShift { key } => Some(key),
@@ -686,7 +731,7 @@ fn convert_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Co
         };
         let mut new_key = None;
         for art in b.art_mut() {
-            map_art_colors(
+            let inks_changed = map_art_colors(
                 art,
                 &mut |col: &Color, link: proof::Link| {
                     let n = count(col, link);
@@ -695,8 +740,13 @@ fn convert_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Co
                     }
                     n
                 },
+                conv,
                 &brush_colors,
+                initialize_dimension_inks,
             );
+            if inks_changed {
+                brush_metadata_changed.set(true);
+            }
         }
         let colorization = match &mut b.kind {
             vectorcraft_brush::BrushKind::Art(a) => Some(&mut a.colorization),
@@ -706,11 +756,13 @@ fn convert_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Co
         };
         if let Some(vectorcraft_brush::Colorization::HueShift { key }) = colorization {
             let n = new_key.unwrap_or_else(|| conv(key));
-            keys |= n != *key;
+            if n != *key {
+                brush_metadata_changed.set(true);
+            }
             *key = n;
         }
     }
-    if keys || changed.get() > in_styles {
+    if brush_metadata_changed.get() || changed.get() > in_styles {
         vectorcraft_brush::store(d, &brushes);
     }
     // This pass gives tint swatches their converted swatch's color at their tint; the passes above already did the same for the art's tints.
@@ -996,13 +1048,17 @@ pub(crate) fn apply_open_policies_choosing(
         let dest = cms::working();
         let intent = working.intent;
         let (rgb_on, cmyk_on) = (from_rgb.is_some(), from_cmyk.is_some());
+        let bpc_skipped = Cell::new(false);
         let conv = |c: &Color| match c {
             Color::Rgb { .. } if rgb_on => source.convert_into(&dest, c, intent),
-            Color::Cmyk { .. } if cmyk_on => source.convert_into(&dest, c, intent),
+            Color::Cmyk { .. } if cmyk_on => convert_profile_inks(&source, &dest, c, intent, &bpc_skipped),
             _ => *c,
         };
-        convert_colors(d, &conv);
+        convert_colors(d, &conv, false);
         convert_setting_colors(d, &conv);
+        if bpc_skipped.get() {
+            notes.push(CMYK_BPC_WARNING.into());
+        }
     }
     if rgb_do.is_some() {
         d.color_profiles.rgb = None;
@@ -1015,8 +1071,8 @@ pub(crate) fn apply_open_policies_choosing(
 
 /// The colors of `d`'s art and resources ([`convert_colors`]) and of its character and paragraph
 /// styles, converted with `conv`; not its artboards' backgrounds or Document Setup's colors.
-pub(crate) fn convert_art_and_style_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Color) {
-    convert_colors(d, conv);
+pub(crate) fn convert_art_and_style_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Color, initialize_dimension_inks: bool) {
+    convert_colors(d, conv, initialize_dimension_inks);
     convert_style_colors(d, conv);
 }
 
@@ -1030,12 +1086,12 @@ pub(crate) fn place_colors(d: &vectorcraft_doc::Document, src: &mut vectorcraft_
     let conv = |c: &Color| super::paint::stored_color(Some(&store), *c);
     let original_brushes = vectorcraft_brush::library(src);
     let layers = std::mem::take(&mut src.layers);
-    convert_art_and_style_colors(src, &conv);
+    convert_art_and_style_colors(src, &conv, true);
     src.layers = layers;
     let bases = global_bases(src);
     let brush_colors = brush_art_colors(&original_brushes);
     for n in nodes {
-        map_art_colors(n, &mut |c: &Color, link: proof::Link| mode_color(c, link, &bases, &conv), &brush_colors);
+        map_art_colors(n, &mut |c, link| mode_color(c, link, &bases, &conv), &conv, &brush_colors, true);
     }
 }
 
@@ -1178,11 +1234,14 @@ pub(crate) fn paste_mismatches(clip: &super::clipboard::Clipboard, d: &vectorcra
     };
     // Which models the pasted colors use.
     let seen = std::cell::Cell::new((false, false));
-    let _ = clip.with_colors(&|c: &Color| {
-        let (rgb, cmyk) = seen.get();
-        seen.set((rgb || matches!(c, Color::Rgb { .. }), cmyk || matches!(c, Color::Cmyk { .. })));
-        *c
-    });
+    let _ = clip.with_colors(
+        &|c: &Color| {
+            let (rgb, cmyk) = seen.get();
+            seen.set((rgb || matches!(c, Color::Rgb { .. }), cmyk || matches!(c, Color::Cmyk { .. })));
+            *c
+        },
+        false,
+    );
     let (rgb, cmyk) = seen.get();
     out.retain(|m| if m.model == ColorMode::Rgb { rgb } else { cmyk });
     out
@@ -1198,7 +1257,8 @@ pub(crate) fn paste_mismatches(clip: &super::clipboard::Clipboard, d: &vectorcra
 /// there, whatever `choice` kept or converted and also without source profiles; Gray, Lab, CMYK
 /// and spot definitions in Lab keep their models. The mismatch lines report the profile step only.
 /// → the converted clipboard (`None` when nothing converts; its resources paste as another
-/// document's) and a line for each mismatched model (`{model, clipboard, document, choice}`).
+/// document's) and a line for each mismatched model
+/// (`{model, clipboard, document, choice, blackPointCompensationSkipped?}`).
 pub(crate) fn paste_profiles(
     clip: &super::clipboard::Clipboard,
     d: &vectorcraft_doc::Document,
@@ -1233,19 +1293,31 @@ pub(crate) fn paste_profiles(
     let source = clip.source_profiles.as_ref().map(|[from_rgb, from_cmyk]| cms::for_document(Some(from_rgb), Some(from_cmyk)));
     let dest = doc_cms(d);
     let intent = cms::working_settings().intent;
+    let bpc_skipped = Cell::new(false);
     let conv = |c: &Color| {
         let c = match (c, &source) {
             (Color::Rgb { .. }, Some(from)) if rgb_on => from.convert_into(&dest, c, intent),
-            (Color::Cmyk { .. }, Some(from)) if cmyk_on => from.convert_into(&dest, c, intent),
+            (Color::Cmyk { .. }, Some(from)) if cmyk_on => convert_profile_inks(from, &dest, c, intent, &bpc_skipped),
             _ => *c,
         };
         super::paint::stored_color(store.as_ref(), c)
     };
-    let mut converted = clip.with_colors(&conv);
+    let mut converted = clip.with_colors(&conv, store.is_some());
+    if bpc_skipped.get()
+        && let Some(line) = report.iter_mut().find(|line| line["model"] == "cmyk")
+    {
+        line["blackPointCompensationSkipped"] = json!(true);
+    }
     // Converted colors are not the source document's own: its resources of the same names are
     // compared with them, as another document's are.
     converted.colors_converted = true;
     (Some(converted), report)
+}
+
+fn convert_profile_inks(source: &cms::Cms, dest: &cms::Cms, color: &Color, intent: Intent, bpc_skipped: &Cell<bool>) -> Color {
+    let (converted, skipped) = source.convert_into_with_status(dest, color, intent);
+    bpc_skipped.set(bpc_skipped.get() || skipped);
+    converted
 }
 
 /// The colors of `d` outside its art that [`convert_colors`] leaves, converted with `conv`: each
@@ -1259,6 +1331,14 @@ fn convert_setting_colors(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Colo
         *c = conv(c);
     }
     convert_style_colors(d, conv);
+    convert_normal_character_color(d, conv);
+}
+
+/// Convert the document's implicit Normal Character Style color only for whole-document conversions.
+/// A clipboard's stand-in document has its own default, which is not a color carried by copied art.
+fn convert_normal_character_color(d: &mut vectorcraft_doc::Document, conv: &dyn Fn(&Color) -> Color) {
+    let normal = conv(&d.normal_char_default_color.unwrap_or(Color::BLACK));
+    d.normal_char_default_color = (normal != Color::BLACK).then_some(normal);
 }
 
 /// The fill and stroke colors of `d`'s character and paragraph styles, converted with `conv`.
@@ -1298,7 +1378,9 @@ fn brush_art_colors(brushes: &[vectorcraft_brush::Brush]) -> BrushColors {
                     colors.push((*c, link.map(|(name, tint)| (name.to_owned(), tint))));
                     *c
                 },
+                &|c| *c,
                 &BrushColors::new(),
+                false,
             );
         }
         by_name.entry(brush.name).or_insert(colors);
@@ -1306,32 +1388,63 @@ fn brush_art_colors(brushes: &[vectorcraft_brush::Brush]) -> BrushColors {
     by_name
 }
 
-/// [`proof::map_node_colors`] over `n`'s subtree, then [`map_more_colors`].
-fn map_art_colors(n: &mut vectorcraft_doc::Node, f: &mut dyn FnMut(&Color, proof::Link) -> Color, brush_colors: &BrushColors) {
+/// [`proof::map_node_colors`] over `n`'s subtree, then [`map_more_colors`]. Dimension recipes
+/// use `convert_ink` so their stored colors do not count as drawn colors or match brush keys.
+/// Returns whether any saved dimension inks changed.
+fn map_art_colors(
+    n: &mut vectorcraft_doc::Node,
+    f: &mut dyn FnMut(&Color, proof::Link) -> Color,
+    convert_ink: &dyn Fn(&Color) -> Color,
+    brush_colors: &BrushColors,
+    initialize_dimension_inks: bool,
+) -> bool {
     proof::map_node_colors(n, f);
-    map_more_colors(n, f, brush_colors);
+    map_more_colors(n, f, convert_ink, brush_colors, initialize_dimension_inks)
 }
 
-/// `f` applied to the colors in `n`'s subtree that [`proof::map_node_colors`] does not visit: the
-/// effect colors ([`map_effect_colors`]), the Hue Shift key colors of strokes' own brush settings
-/// ([`map_stroke_brush_keys`]), the series paints and label styles a graph keeps
-/// ([`map_graph_colors`]) and the art of every opacity mask.
-fn map_more_colors(n: &mut vectorcraft_doc::Node, f: &mut dyn FnMut(&Color, proof::Link) -> Color, brush_colors: &BrushColors) {
+/// Map effect colors, stroke brush keys, graph paints and label styles, and opacity mask art in
+/// `n`'s subtree with `f`. Map the saved dimension inks with `convert_ink` and report whether they changed.
+fn map_more_colors(
+    n: &mut vectorcraft_doc::Node,
+    f: &mut dyn FnMut(&Color, proof::Link) -> Color,
+    convert_ink: &dyn Fn(&Color) -> Color,
+    brush_colors: &BrushColors,
+    initialize_dimension_inks: bool,
+) -> bool {
     map_effect_colors(&mut n.appearance, f);
     map_stroke_brush_keys(&mut n.appearance, f, brush_colors);
+    let mut inks_changed = false;
     if let Some(e) = n.extras_if_any() {
         if let Some(g) = e.graph.as_deref_mut() {
             map_graph_colors(g, f);
         }
+        if let Some(d) = e.dimension.as_deref_mut() {
+            let inks = &mut d.inks;
+            for (ink, option) in
+                [(&mut inks.line, d.options.line_color), (&mut inks.extension, d.options.extension_color), (&mut inks.text, d.options.text_color)]
+            {
+                let original = ink.filter(|kept| cmyk_ink(kept.color)).or_else(|| {
+                    (initialize_dimension_inks && option != [0, 0, 0])
+                        .then_some(DimensionInk { option, color: Color::rgb8(option[0], option[1], option[2]) })
+                });
+                let converted = original.and_then(|mut kept| {
+                    kept.color = convert_ink(&kept.color);
+                    cmyk_ink(kept.color).then_some(kept)
+                });
+                inks_changed |= converted != *ink;
+                *ink = converted;
+            }
+        }
         if let Some(mask) = e.mask.as_deref_mut() {
-            map_art_colors(Arc::make_mut(&mut mask.art), f, brush_colors);
+            inks_changed |= map_art_colors(Arc::make_mut(&mut mask.art), f, convert_ink, brush_colors, initialize_dimension_inks);
         }
     }
     if let Some(ch) = n.children_mut() {
         for c in ch.iter_mut().filter(|c| !c.is_ruler_guide()) {
-            map_more_colors(Arc::make_mut(c), f, brush_colors);
+            inks_changed |= map_more_colors(Arc::make_mut(c), f, convert_ink, brush_colors, initialize_dimension_inks);
         }
     }
+    inks_changed
 }
 
 /// `f` applied to the Hue Shift key color of each stroke's own brush settings in appearance `a`
