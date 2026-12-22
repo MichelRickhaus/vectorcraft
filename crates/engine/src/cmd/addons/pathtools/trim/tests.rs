@@ -1826,3 +1826,53 @@ fn a_path_whose_selected_subpath_moves_on_is_not_selected() {
     assert!(!exists(&s, h) && exists(&s, q) && exists(&s, r), "{out}");
     assert_eq!(s.doc().unwrap().selection.objects, [r]);
 }
+
+#[test]
+fn a_cut_end_does_not_join_away_a_repeaters_boundary() {
+    let mut s = session();
+    let boundary = NodeId(s.execute("shape.rectangle", &json!({"x": 100, "y": 100, "width": 100, "height": 100})).unwrap()["id"].as_u64().unwrap());
+    let square = NodeId(s.execute("shape.rectangle", &json!({"x": 120, "y": 120, "width": 10, "height": 10})).unwrap()["id"].as_u64().unwrap());
+    s.execute("select.set", &json!({"ids": [boundary.0, square.0]})).unwrap();
+    s.execute("object.repeater.make", &json!({"boundary": boundary.0})).unwrap();
+    s.execute("select.none", &json!({})).unwrap();
+    // One path ends on the boundary's top edge, another crosses it: the stretch between goes, and
+    // the boundary's new end lies on the first path's end.
+    let ending = line(&mut s, &[(150.0, 50.0), (150.0, 100.0)], false);
+    line(&mut s, &[(180.0, 50.0), (180.0, 150.0)], false);
+    let r = s.execute(TRIM, &json!({"at": [165, 100], "joinEnds": true})).unwrap();
+    assert_eq!(r["removed"], json!(1), "{r}");
+    assert_eq!(r["joined"], json!(0), "{r}");
+    assert!(exists(&s, boundary) && exists(&s, ending), "{r}");
+    assert!(ends(&s, ending).1.distance(Point::new(150.0, 100.0)) < 1e-6, "that end stays open");
+}
+
+#[test]
+fn an_isolated_paths_own_pieces_join() {
+    let mut s = session();
+    // A bow: its first and third segments cross at (50, 50).
+    let bow = line(&mut s, &[(0.0, 0.0), (100.0, 100.0), (100.0, 0.0), (0.0, 100.0)], false);
+    s.execute("object.isolate", &json!({"id": bow.0})).unwrap();
+    let r = s.execute(TRIM, &json!({"at": [100, 50], "joinEnds": true})).unwrap();
+    assert_eq!(r["removed"], json!(1), "{r}");
+    assert_eq!(r["joined"], json!(1), "the loop's two cut ends meet: {r}");
+    assert_eq!(ids(&r), vec![bow]);
+    assert!(runs_through(&s, bow, &[(0.0, 0.0), (50.0, 50.0), (0.0, 100.0)]), "{:?}", anchors(&s, bow));
+}
+
+#[test]
+fn a_cut_end_does_not_join_away_the_last_path_of_a_compound_boundary() {
+    let mut s = session();
+    let member = NodeId(s.execute("shape.rectangle", &json!({"x": 100, "y": 100, "width": 100, "height": 100})).unwrap()["id"].as_u64().unwrap());
+    s.execute("select.set", &json!({"ids": [member.0]})).unwrap();
+    let compound = NodeId(s.execute("object.compoundPath.make", &json!({})).unwrap()["id"].as_u64().unwrap());
+    let square = NodeId(s.execute("shape.rectangle", &json!({"x": 120, "y": 120, "width": 10, "height": 10})).unwrap()["id"].as_u64().unwrap());
+    s.execute("select.set", &json!({"ids": [compound.0, square.0]})).unwrap();
+    s.execute("object.repeater.make", &json!({"boundary": compound.0})).unwrap();
+    s.execute("select.none", &json!({})).unwrap();
+    let ending = line(&mut s, &[(150.0, 50.0), (150.0, 100.0)], false);
+    line(&mut s, &[(180.0, 50.0), (180.0, 150.0)], false);
+    let r = s.execute(TRIM, &json!({"at": [165, 100], "joinEnds": true})).unwrap();
+    assert_eq!(r["removed"], json!(1), "{r}");
+    assert_eq!(r["joined"], json!(0), "{r}");
+    assert!(exists(&s, compound) && exists(&s, ending), "{r}");
+}

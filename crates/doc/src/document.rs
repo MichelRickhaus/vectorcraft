@@ -622,6 +622,11 @@ impl Document {
         Ok(id)
     }
 
+    /// Whether `id` is a Repeater's boundary, which cannot be removed until the Repeater is released.
+    pub fn is_repeater_boundary(&self, id: NodeId) -> bool {
+        matches!(self.parent_of(id).and_then(|p| self.node(p)), Some(Node { kind: NodeKind::Repeat(r), .. }) if r.boundary().is_some_and(|b| b.id == id))
+    }
+
     /// Remove a node and return it.
     pub fn remove(&mut self, id: NodeId) -> Result<Arc<Node>, DocError> {
         let path = self.index_path(id).ok_or(DocError::NoNode(id))?;
@@ -816,10 +821,7 @@ impl Document {
             return Err(DocError::NoNode(*id));
         }
         for id in ids {
-            if protect_boundary
-                && let Some(Node { kind: NodeKind::Repeat(r), .. }) = self.parent_of(*id).and_then(|p| self.node(p))
-                && r.boundary().is_some_and(|b| b.id == *id)
-            {
+            if protect_boundary && self.is_repeater_boundary(*id) {
                 return Err(DocError::Invalid("release the Repeater before removing its boundary".into()));
             }
         }

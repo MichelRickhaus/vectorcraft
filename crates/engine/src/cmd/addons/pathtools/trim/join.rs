@@ -74,6 +74,8 @@ pub(super) fn join_rule(p: &Value) -> Result<Option<JoinRule>> {
 
 /// An open end of a path: the path, the subpath and whether it is the subpath's first anchor.
 pub(super) type End = (NodeId, usize, bool);
+/// Isolation mode: the isolated object, and the paths the trim made of paths inside it.
+pub(super) type Scope<'a> = (NodeId, &'a HashSet<NodeId>);
 type Cell = (i64, i64);
 
 /// How wide a cell of the grid is (pt): twice [`JOIN_REACH`], so two ends within reach of each other,
@@ -125,12 +127,13 @@ struct Ends {
 }
 
 impl Ends {
-    /// One walk of `d`: in isolation mode (`scope`) only paths inside the isolated object. The
+    /// One walk of `d`: in isolation mode (`scope`) only paths inside the isolated object, and the
+    /// pieces the trim made of them (a piece other than the first is a new path beside it). The
     /// clipping path of a clip group or a clipped layer is left out whole, the members of a
     /// compound clipping path included, as the trim leaves them out.
     /// Its ends near the cut places count as looked at: `None` once they pass `budget`, before indexing
     /// any further. Editability is asked only of paths with an end near a cut place.
-    fn new(d: &Document, scope: Option<NodeId>, near: HashSet<Cell>, budget: usize) -> Option<Ends> {
+    fn new(d: &Document, scope: Option<Scope>, near: HashSet<Cell>, budget: usize) -> Option<Ends> {
         let editable = d.editable();
         let mut masks = HashSet::new();
         d.walk(|n| {
@@ -151,7 +154,9 @@ impl Ends {
                 return;
             }
             let NodeKind::Path { path, guide: false, clipping: false, .. } = &n.kind else { return };
-            if masks.contains(&n.id) || scope.is_some_and(|s| n.id != s && !d.ancestry(n.id).is_some_and(|a| a.contains(&s))) {
+            if masks.contains(&n.id)
+                || scope.is_some_and(|(s, pieces)| n.id != s && !pieces.contains(&n.id) && !d.ancestry(n.id).is_some_and(|a| a.contains(&s)))
+            {
                 return;
             }
             // Paint order among the paths in scope, for those with an end near a cut place.
@@ -239,6 +244,21 @@ impl Ends {
         out.sort_by_key(|(e, _)| (self.order.get(&e.0).copied().unwrap_or(usize::MAX), e.1, !e.2));
         Some(out)
     }
+}
+
+/// Whether joining path `other` into another path, which removes it when it has one subpath, would
+/// remove a Repeater's boundary (which stays until the Repeater is released): `other` is the
+/// boundary, or the last path of a compound path that is.
+fn holds_boundary(d: &Document, other: NodeId) -> bool {
+    if d.node(other).and_then(|n| n.path_data()).is_some_and(|p| p.subpaths.len() > 1) {
+        return false;
+    }
+    d.is_repeater_boundary(other)
+        || d.parent_of(other)
+            .filter(|c| d.is_repeater_boundary(*c))
+            .and_then(|c| d.node(c))
+            .and_then(|c| c.children())
+            .is_some_and(|members| members.iter().all(|m| m.id == other || m.path_data().is_none()))
 }
 
 /// Whether paths `a` and `b` may be joined under `rule`.
@@ -357,7 +377,7 @@ pub(super) struct Welded {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn weld(
     d: &mut Document,
-    scope: Option<NodeId>,
+    scope: Option<Scope>,
     at: &[Point],
     new: HashSet<End>,
     divided: HashSet<End>,
@@ -422,7 +442,10 @@ pub(super) fn weld(
                     }
                     others.sort_by_key(|b| is_new(b));
                     for b in others {
-                        if may_join(d, a.0, b.0, rule) {
+                        // `keep` takes `other` in, as below: a join that would take a Repeater's
+                        // boundary away is not made, and that end stays open.
+                        let other = if !is_new(b) { a } else { b };
+                        if may_join(d, a.0, b.0, rule) && (a.0 == b.0 || !holds_boundary(d, other.0)) {
                             pair = Some((*a, *b));
                             break 'find;
                         }

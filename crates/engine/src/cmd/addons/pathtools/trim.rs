@@ -207,7 +207,9 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
                     carriers.insert(*id, (0..pd.subpaths.len()).collect());
                 }
             }
-            welded = join::weld(d, root, &cuts, std::mem::take(&mut new_ends), divided, rule, join::Limits::TRIM)?;
+            // In isolation mode the pieces the trim made are in scope with the paths they came from.
+            let pieces: HashSet<NodeId> = all.iter().copied().collect();
+            welded = join::weld(d, root.map(|r| (r, &pieces)), &cuts, std::mem::take(&mut new_ends), divided, rule, join::Limits::TRIM)?;
             // A path a join changed has its anchors numbered anew: what was direct-selected on it goes,
             // Align's key anchor included.
             for id in &welded.changed {
