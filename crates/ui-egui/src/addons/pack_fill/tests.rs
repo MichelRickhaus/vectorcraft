@@ -265,3 +265,21 @@ fn reopened_during_a_fill_change_preview_it_opens_on_the_fills_settings() {
     let dlg = host::dialog_id(&app);
     assert_eq!(host::read(&app, dlg, |f| f.int("copies")), Some(12));
 }
+
+/// Asked for with only one ordinary object selected, the dialog is refused and leaves another open
+/// add-on dialog (and its fields) as it was.
+#[test]
+fn a_refused_open_keeps_another_open_dialog() {
+    let (mut app, shape, _) = app();
+    app.run("select.set", json!({"ids": [shape.0]})).unwrap();
+    app.run("ui.menuDialog", json!({"command": crate::addons::color::random_fill::COMMAND})).unwrap();
+    let dlg = host::dialog_id(&app);
+    host::set(&app, dlg, "seed", json!(77));
+    host::frame(&mut app);
+    let _ = app.run("ui.menuDialog", json!({"command": super::COMMAND}));
+    host::open_item(&mut app, "Arrange Tools", "Fill Shape with Copies…");
+    host::frame(&mut app);
+    assert!(app.any_dialog_open(), "the other dialog stays open; status: {}", app.ui.status);
+    assert_eq!(host::dialog_id(&app), dlg);
+    assert_eq!(host::read(&app, dlg, |f| f.int("seed")), Some(77), "its fields as they were");
+}

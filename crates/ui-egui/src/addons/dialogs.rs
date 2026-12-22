@@ -128,6 +128,11 @@ pub(crate) fn artboard_deletion_guard(app: &VectorcraftApp) -> Option<vectorcraf
     })
 }
 
+/// The command of the add-on dialog open now, if one is.
+pub(crate) fn open_command(app: &VectorcraftApp) -> Option<&'static str> {
+    app.addon_dialogs.open.map(|open| open.spec.command)
+}
+
 /// Closes the open add-on dialog without an answer and rolls its preview back.
 pub(crate) fn close_open(app: &mut VectorcraftApp) {
     let Some(open) = app.addon_dialogs.open.take() else { return };

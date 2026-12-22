@@ -15,6 +15,7 @@ use craft::ui::runtime::env::UnitKind;
 use craft::ui::runtime::memory::{SaveKey, saved_value, set_saved_value};
 use craft::ui::sections::{DialogRole, FooterButton};
 use serde_json::{Value, json};
+use vectorcraft_doc::NodeId;
 
 use super::dialogs::{Extras, Spec};
 use crate::VectorcraftApp;
@@ -175,18 +176,26 @@ fn done(app: &mut VectorcraftApp, fields: &DialogFields, answer: &Value) {
 
 /// Opens the dialog; the fill previews on the canvas while it is open.
 pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
-    app.session.active().ok_or("no document")?;
-    // A reopened dialog reads the selection and the fill after the open dialog's preview is rolled
-    // back, not the previewed fill (which the rollback removes) or its previewed settings.
-    super::dialogs::close_open(app);
-    let st = app.session.active().ok_or("no document")?;
-    let fill = match st.selection.objects[..] {
-        [id] => st.doc.node(id).and_then(|n| n.pack_fill()).map(|f| (id, f.params.clone())),
-        _ => None,
+    // The selected fill and its settings, or why the dialog can't open.
+    let opening = |app: &VectorcraftApp| -> Result<Option<(NodeId, Value)>, String> {
+        let st = app.session.active().ok_or("no document")?;
+        let fill = match st.selection.objects[..] {
+            [id] => st.doc.node(id).and_then(|n| n.pack_fill()).map(|f| (id, f.params.clone())),
+            _ => None,
+        };
+        if st.selection.objects.len() < 2 && fill.is_none() {
+            return Err(tl!("Select the shape to fill and the art to fill it with.").to_owned());
+        }
+        Ok(fill)
     };
-    if st.selection.objects.len() < 2 && fill.is_none() {
-        return Err(tl!("Select the shape to fill and the art to fill it with.").to_owned());
+    // Another add-on dialog's preview holds no fill of ours: a refusal leaves that dialog open.
+    if !matches!(super::dialogs::open_command(app), Some(COMMAND | EDIT)) {
+        opening(app)?;
     }
+    // Reopened, the dialog reads the selection and the fill after its own preview is rolled back,
+    // not the previewed fill (which the rollback removes) or its previewed settings.
+    super::dialogs::close_open(app);
+    let fill = opening(app)?;
     let mut defaults = json!({
         "seed": 0, "copies": 20, "method": "centers", "evenness": 7, "scale": 100.0,
         "varySizeOn": false, "varySize": 2.0, "varyRotationOn": false, "varyRotation": 45.0, "rotationStep": 0.0,
