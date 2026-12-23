@@ -22274,8 +22274,10 @@ Shape searches are kept in the preferences, across launches and through Reset Pr
 `addon.select.shapeSearches {}` lists them: `searches` (`[{name, kind, settings}]` in the order saved; `kind` is
 `select` or `replace`) and `last` (`{select?, replace?}`, the settings each dialog last ran with).
 `addon.select.saveShapeSearch {kind, settings, name?}` saves settings. They are `addon.select.byShape`'s params
-other than `sample` and `layer`, or for `replace` `addon.select.replaceByShape`'s other than `sample`, `replacement`,
-`only`, `layer`, `pickFrom`, `scaleStrokes`, `corners` and `patterns` (`findOnly` included). Each is checked as those commands check it. With `name` (1 to 64 characters after trimming)
+other than `sample`, `layer` and `artboard`, or for `replace` `addon.select.replaceByShape`'s other than `sample`,
+`replacement`, `only`, `layer`, `artboard`, `pickFrom`, `scaleStrokes`, `corners` and `patterns` (`findOnly`
+included). A layer id or an artboard index belongs to one drawing; in another it would name another layer or
+artboard, so neither is saved. Each is checked as those commands check it. With `name` (1 to 64 characters after trimming)
 the search is saved under that name, replacing one of that name, and at most 20 are kept. Without a name, the
 settings become that kind's last ones. `addon.select.deleteShapeSearch {name}` deletes one. Plug-ins may not list,
 save or delete them: they are kept with the preferences, not with a drawing. In the desktop app, Select and Replace Matching Shapes open on their last

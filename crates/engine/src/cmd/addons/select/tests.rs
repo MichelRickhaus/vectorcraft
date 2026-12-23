@@ -1122,6 +1122,9 @@ fn shape_searches_are_saved_listed_kept_and_deleted() {
     for (p, why) in [
         (json!({"kind": "select", "settings": {"keep": true}}), "is not a setting of select"),
         (json!({"kind": "replace", "settings": {"scale": 0}}), "`scale`"),
+        (json!({"kind": "select", "settings": {"artboard": 0}}), "`settings.artboard` is not a setting of select"),
+        (json!({"kind": "replace", "settings": {"artboard": 0}}), "`settings.artboard` is not a setting of replace"),
+        (json!({"kind": "replace", "settings": {"layer": 1}}), "`settings.layer` is not a setting of replace"),
         (json!({"kind": "select", "settings": {"within": "galaxy"}}), "`within`"),
         (json!({"kind": "select", "settings": {"mirror": "yes"}}), "mirror"),
         (json!({"kind": "other", "settings": {}}), "`kind`"),
