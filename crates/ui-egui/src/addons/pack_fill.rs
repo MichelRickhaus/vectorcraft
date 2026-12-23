@@ -36,6 +36,14 @@ pub(crate) static EXTRAS: Extras = Extras { act, done };
 /// The New Seed button's action.
 const NEW_SEED: &str = "newSeed";
 
+/// The largest seed the Seed field holds.
+const SEED_MAX: i64 = 999_999_999;
+
+/// The fields (not shown) holding a fill's seed that is larger than the Seed field holds, and the
+/// seed the field showed for it: while the field still shows that, the fill keeps its own seed.
+const STORED_SEED: &str = "storedSeed";
+const SHOWN_SEED: &str = "shownSeed";
+
 /// The field (not shown) holding the id of the fill the dialog opened on.
 const FILL: &str = "fill";
 
@@ -60,7 +68,7 @@ fn rows() -> Vec<Param> {
     let method = [("centers", "Center Points"), ("outlines", "Outlines, No Overlap")];
     let method = method.iter().map(|&(id, text)| (id.to_string(), tl!(text).into())).collect();
     vec![
-        Param::new("seed", tl!("Seed:"), ParamKind::int(Some(0), Some(999_999_999), 0)),
+        Param::new("seed", tl!("Seed:"), ParamKind::int(Some(0), Some(SEED_MAX), 0)),
         Param::new("copies", tl!("Copies of Each Piece:"), ParamKind::int(Some(1), Some(9999), 20)),
         Param::new("method", tl!("Place By:"), ParamKind::choice(method, Some("centers".into()))),
         Param::new("evenness", tl!("Even Spacing (1–10):"), ParamKind::int(Some(1), Some(10), 7)),
@@ -113,6 +121,12 @@ fn params(f: &DialogFields) -> Value {
     }
     if on("opacityOn") {
         p["opacity"] = json!([f.number("opacityMin").unwrap_or(0.0), f.number("opacityMax").unwrap_or(100.0)]);
+    }
+    // A seed too large for the field, left alone, stays as the fill has it.
+    if let Some(stored) = f.text(STORED_SEED).and_then(|t| t.parse::<u64>().ok())
+        && f.int("seed") == f.int(SHOWN_SEED)
+    {
+        p["seed"] = json!(stored);
     }
     // Opened on a fill: that fill changes, whatever is selected by then.
     if let Some(fill) = f.int(FILL) {
@@ -208,8 +222,13 @@ pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
         fields_of_fill(kept, &mut defaults);
     }
     let mut fields = crate::dialogs::form::fields_of(&rows(), defaults.as_object().ok_or("no defaults")?);
-    if let Some((id, _)) = &fill {
+    if let Some((id, kept)) = &fill {
         fields.set(FILL, FieldValue::Int(id.0 as i64));
+        if let Some(seed) = kept.get("seed").and_then(Value::as_u64).filter(|s| *s > SEED_MAX as u64) {
+            fields.set("seed", FieldValue::Int(SEED_MAX));
+            fields.set(STORED_SEED, FieldValue::Text(seed.to_string()));
+            fields.set(SHOWN_SEED, FieldValue::Int(SEED_MAX));
+        }
     }
     // A new fill starts from the values OK last used; a fill being changed from its own.
     let saved = app.ui_ctx.as_ref().and_then(|ctx| saved_value::<Option<DialogFields>>(ctx, &LAST_USED));

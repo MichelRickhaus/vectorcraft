@@ -283,3 +283,29 @@ fn a_refused_open_keeps_another_open_dialog() {
     assert_eq!(host::dialog_id(&app), dlg);
     assert_eq!(host::read(&app, dlg, |f| f.int("seed")), Some(77), "its fields as they were");
 }
+
+/// A fill made with a seed larger than the dialog's Seed field holds (by a script, or in a saved
+/// file) keeps that seed through the dialog when the field is left alone, so OK rearranges nothing.
+#[test]
+fn a_large_seed_the_field_cannot_hold_is_kept() {
+    for seed in [json!(5_000_000_000_000u64), json!(18_446_744_073_709_551_000u64)] {
+        let (mut app, _, _) = app();
+        let g = id(&app.run("addon.packFill.make", json!({"copies": 6, "seed": seed})).unwrap());
+        app.run("select.set", json!({"ids": [g.0]})).unwrap();
+        host::open_item(&mut app, "Arrange Tools", "Fill Shape with Copies…");
+        let dlg = host::dialog_id(&app);
+        host::frame(&mut app);
+        assert!(host::confirm(&app, dlg));
+        host::frame(&mut app);
+        let kept = app.session.doc().unwrap().doc.node(g).unwrap().pack_fill().unwrap().params["seed"].clone();
+        assert_eq!(kept, seed, "status: {}", app.ui.status);
+        // A seed typed in the field is the one used.
+        host::open_item(&mut app, "Arrange Tools", "Fill Shape with Copies…");
+        let dlg = host::dialog_id(&app);
+        host::set(&app, dlg, "seed", json!(42));
+        host::frame(&mut app);
+        assert!(host::confirm(&app, dlg));
+        host::frame(&mut app);
+        assert_eq!(app.session.doc().unwrap().doc.node(g).unwrap().pack_fill().unwrap().params["seed"], json!(42));
+    }
+}
