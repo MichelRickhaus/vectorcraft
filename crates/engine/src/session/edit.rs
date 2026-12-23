@@ -1065,7 +1065,7 @@ impl Session {
             };
         // Path edits can change which points the drag's indices name, and text edits can change
         // which characters a field's byte offsets name. An invalid target ends the interaction.
-        if renumbered(&it.selection, &it.doc, &st.doc) || field_changed {
+        if renumbered(&it.selection, &it.doc, &st.doc) || ends_renumbered(it.preview.as_ref(), &it.doc, &st.doc) || field_changed {
             self.clear_deferred_overlay_cache();
             return;
         }
@@ -1858,6 +1858,21 @@ fn renumbered(selection: &Selection, began: &Document, doc: &Document) -> bool {
     selection.anchors.keys().chain(selection.segments.keys()).any(|&id| match (path(began, id), path(doc, id)) {
         (Some(was), Some(now)) => !moved_whole(was, now),
         (was, now) => was.is_some() != now.is_some(),
+    })
+}
+
+/// Whether a path whose ends an Extend Path preview names by subpath index and side (its `id` and
+/// the `also` list, kept from the drag's start) is other in `doc` than in `began` in more than a
+/// move: the same indices may name other subpaths, or the other ends, so the drag can't go on.
+fn ends_renumbered(preview: Option<&(String, Value)>, began: &Document, doc: &Document) -> bool {
+    let Some((_, p)) = preview.filter(|(cmd, _)| cmd == "addon.pathtools.extend") else { return false };
+    fn path(d: &Document, id: vectorcraft_doc::NodeId) -> Option<&[craft_geom::SubPath]> {
+        d.node(id).and_then(|n| n.path_data()).map(|p| p.subpaths.as_slice())
+    }
+    let also = p.get("also").and_then(Value::as_array).into_iter().flatten().filter_map(|e| e.get("id"));
+    p.get("id").into_iter().chain(also).filter_map(Value::as_u64).map(vectorcraft_doc::NodeId).any(|id| match (path(began, id), path(doc, id)) {
+        (Some(was), Some(now)) => !moved_whole(was, now),
+        _ => false,
     })
 }
 

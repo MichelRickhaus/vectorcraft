@@ -1923,19 +1923,35 @@ fn an_end_on_a_path_locked_since_it_was_picked_is_left_out() {
 }
 
 /// Review: the anchors one extend's paths hold together are bounded, so a long list of long
-/// spirals stops early.
+/// spirals stops early. The ends past the bound are left out, and the reply says why; the dragged
+/// path and the ends before them still change.
 #[test]
 fn extend_bounds_the_anchors_of_a_batch() {
     let mut s = session();
     let first = line(&mut s, &[(0.0, 0.0), (1.0, 0.0)], false);
     let also: Vec<Value> =
         (0..250).map(|i| json!({"id": line(&mut s, &[(0.0, 2.0 + i as f64), (1.0, 2.0 + i as f64)], false).0, "end": "end"})).collect();
-    let e = s
+    let before = path(&s, first);
+    let r = s
         .execute(
             "addon.pathtools.extend",
             &json!({"id": first.0, "subpath": 0, "end": "end", "length": 1000, "mode": "spiral", "radius": {"fixed": 1}, "winding": 0.001, "also": also}),
         )
-        .unwrap_err()
-        .to_string();
-    assert!(e.contains("1000000 anchors"), "{e}");
+        .unwrap();
+    assert_ne!(path(&s, first), before, "the dragged path changes");
+    let (changed, skipped) = (r["changed"].as_u64().unwrap(), r["skipped"].as_u64().unwrap());
+    assert!(changed > 1 && skipped > 0 && changed + skipped == 251, "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("1000000 anchors")), "{r}");
+}
+
+/// Review: an end named twice is taken once, whether its first naming changed it or left it out,
+/// so a long list naming one large path again and again does its work once.
+#[test]
+fn an_end_named_twice_is_taken_once_even_when_left_out() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let c = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let twice = json!([{"id": c.0, "end": "end", "factor": 2}, {"id": c.0, "end": "end", "factor": 2}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 900000, "also": twice})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
 }

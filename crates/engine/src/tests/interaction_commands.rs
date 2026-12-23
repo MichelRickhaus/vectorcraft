@@ -1133,6 +1133,46 @@ fn an_anchor_drag_after_a_command_renumbers_its_anchors_moves_no_other_anchor() 
     }
 }
 
+/// An Extend Path drag with All Selected Paths on, and a command during it that changes a selected
+/// compound path's subpaths in more than a move (Reverse Path Direction): the drag names those
+/// subpaths' ends by index and side as they were, so it ends without an edit of its own rather
+/// than change the wrong ends; the command's edit stays.
+#[test]
+fn an_extend_drag_after_a_command_renumbers_an_other_path_ends_without_an_edit() {
+    for real_time in [true, false] {
+        let at = format!("real time {real_time}");
+        let mut s = Session::new();
+        s.prefs.real_time_drawing = real_time;
+        s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+        let id = |v: serde_json::Value| NodeId(v["id"].as_u64().unwrap());
+        let dragged = id(s.execute("path.create", &json!({"d": "M100 100 L200 100"})).unwrap());
+        let other = id(s.execute("path.create", &json!({"d": "M100 200 L200 200 M100 300 L250 300"})).unwrap());
+        s.execute("select.set", &json!({"ids": [dragged.0, other.0]})).unwrap();
+        s.select_tool("extendPath", view()).unwrap();
+        s.set_tool_option("intersections", &json!(false));
+        let anchors = |s: &Session| -> Vec<(i64, i64)> {
+            let doc = &s.doc().unwrap().doc;
+            let mut v: Vec<_> = doc
+                .node(other)
+                .and_then(|n| n.path_data())
+                .unwrap()
+                .anchors()
+                .map(|(_, _, a)| (a.p.x.round() as i64, a.p.y.round() as i64))
+                .collect();
+            v.sort();
+            v
+        };
+        let before = anchors(&s);
+        let steps = s.doc().unwrap().history.undo.len();
+        drag_with(&mut s, &[(200.0, 100.0), (210.0, 100.0), (230.0, 100.0)], |s| {
+            s.execute("path.reverse", &json!({"id": other.0})).unwrap();
+        });
+        assert!(!s.in_interaction(), "{at}");
+        assert_eq!(anchors(&s), before, "{at}: no end of the other path changed");
+        assert_eq!(s.doc().unwrap().history.undo.len(), steps + 1, "{at}: only the command is a step");
+    }
+}
+
 /// A Direct Selection drag of an anchor, with a command during it that moves the path: the drag
 /// goes on and moves the same anchor of the moved path.
 #[test]
