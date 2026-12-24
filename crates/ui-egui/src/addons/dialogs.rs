@@ -5,7 +5,7 @@
 use std::mem;
 
 use craft::ui::dialog::{DialogId, DialogResult, StackDialog};
-use craft::ui::patterns::form_dialogs::{DialogFields, HostedParamDialog, ParamDialog};
+use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, HostedParamDialog, ParamDialog};
 use egui::Context;
 use serde_json::{Value, json};
 
@@ -32,11 +32,54 @@ pub(crate) struct Spec {
 
 impl Spec {
     fn params(&self, app: &VectorcraftApp, fields: &DialogFields) -> Result<Value, String> {
+        // A dialog holding object ids from when it opened ([`HISTORY_AT_OPEN`]): an Undo or
+        // Redo since may have freed them, and later art may reuse them; so may entering or leaving
+        // a symbol's editing ([`SYMBOL_EDIT_AT_OPEN`]), as leaving it unchanged puts back the
+        // drawing from before.
+        let went_back = |st: &vectorcraft_engine::DocState| {
+            fields.int(HISTORY_AT_OPEN).is_some_and(|at| i64::try_from(st.history_restores).ok() != Some(at))
+                || fields.text(SYMBOL_EDIT_AT_OPEN).is_some_and(|at| symbol_edit_marker(st) != at)
+        };
         let mut params = (self.params)(fields);
+        // Find Objects holds only the opening layer, which only Current Layer passes.
+        let holds_ids = self.command != super::select::find::COMMAND || params.get("layer").is_some();
+        if holds_ids && app.session.active().is_some_and(went_back) {
+            return Err(tl!("The document went back to an earlier state. Open this dialog again to go on.").to_owned());
+        }
+        if let Some(p) = params.as_object_mut() {
+            p.remove(HISTORY_AT_OPEN);
+            p.remove(SYMBOL_EDIT_AT_OPEN);
+        }
         if self.command == "addon.arrange.artboardGuides" {
             super::arrange::resolve_guides_artboard(app, &mut params)?;
         }
         Ok(params)
+    }
+}
+
+/// The dialog field holding the document's history restores when a dialog holding object ids opened.
+pub(crate) const HISTORY_AT_OPEN: &str = "historyAtOpen";
+/// The dialog field holding [`symbol_edit_marker`] when a dialog holding object ids opened.
+pub(crate) const SYMBOL_EDIT_AT_OPEN: &str = "symbolEditAtOpen";
+
+/// Which symbol editing `st` is in, or `-` outside symbol editing: its editing layer's id, the
+/// symbol's name, and the instance it was entered from with that instance's transform. Leaving a
+/// symbol unchanged puts back the id counter, so editing another symbol, or the same one from
+/// another instance, may give a layer and art with the same ids; editing it again the same way
+/// gives the same art.
+fn symbol_edit_marker(st: &vectorcraft_engine::DocState) -> String {
+    st.doc
+        .symbol_edit
+        .as_ref()
+        .map_or_else(|| "-".to_owned(), |e| format!("{}\u{1f}{}\u{1f}{:?}\u{1f}{:?}", e.layer.0, e.symbol, e.instance.map(|i| i.0), e.xf.as_coeffs()))
+}
+
+/// Keeps in `fields` what [`Spec::params`] checks before a dialog that holds object ids from when
+/// it opened runs: the document's history restores and its symbol editing now.
+pub(crate) fn hold_opening_state(app: &VectorcraftApp, fields: &mut DialogFields) {
+    if let Some(st) = app.session.active() {
+        fields.set(HISTORY_AT_OPEN, FieldValue::Int(i64::try_from(st.history_restores).unwrap_or(-1)));
+        fields.set(SYMBOL_EDIT_AT_OPEN, FieldValue::Text(symbol_edit_marker(st)));
     }
 }
 
@@ -189,9 +232,21 @@ pub(crate) fn open_from_menu(app: &mut VectorcraftApp, id: &str) -> Option<Resul
         color::random_fill::COMMAND => color::random_fill::open,
         select::COMMAND => select::open,
         select::points_only::COMMAND => select::points_only::open,
+        select::find::COMMAND => select::find::open,
+        select::random_part::COMMAND => select::random_part::open,
+        select::shapes::COMMAND => select::shapes::open,
+        select::shapes::REPLACE => select::shapes::open_replace,
         _ => return super::arrange::open(app, id),
     };
     Some(open(app))
+}
+
+/// Whether `command` with `params` only changes the selection: its OK runs it without an interaction (an undo step), and a
+/// preview's error clears once a later preview or OK succeeds.
+fn selects_only(command: &str, params: &Value) -> bool {
+    [super::select::points_only::COMMAND, super::select::shapes::COMMAND, super::select::random_part::COMMAND, super::select::find::COMMAND]
+        .contains(&command)
+        || (command == super::select::shapes::REPLACE && params["findOnly"] == json!(true))
 }
 
 /// Once per frame: runs the preview of the open add-on dialog, commits or cancels it when the dialog has
@@ -230,6 +285,7 @@ fn pump_commit(app: &mut VectorcraftApp) {
     {
         let mut preview = mem::take(&mut app.addon_dialogs.preview);
         let label = vectorcraft_engine::find_command(spec.command).map_or(spec.command, |command| command.label);
+        let tracks_preview_error = tracks_preview_error || params.as_ref().is_ok_and(|p| selects_only(spec.command, p));
         let answer = match params {
             Ok(params) => {
                 // Parameter errors can recover with Preview off; command errors need a successful run.
@@ -279,17 +335,26 @@ fn pump_commit(app: &mut VectorcraftApp) {
                 app.status(tl!("The opening artboard was deleted. Reopen this dialog to continue."));
             } else {
                 let answer = match spec.params(app, &result.fields) {
-                    Ok(params) if spec.command == super::select::points_only::COMMAND => preview.commit_selection(app, spec.command, params),
-                    Ok(params) => preview.commit(app, spec.command, params),
+                    Ok(params) => {
+                        let selects = selects_only(spec.command, &params);
+                        let done = if selects {
+                            preview.commit_selection(app, spec.command, params.clone())
+                        } else {
+                            preview.commit(app, spec.command, params.clone())
+                        };
+                        done.map(|_| params)
+                    }
                     Err(error) => {
                         preview.cancel(app);
                         Err(error)
                     }
                 };
-                if let Err(error) = answer {
-                    app.status(error);
-                } else {
-                    clear_preview_error(app);
+                match answer {
+                    Err(error) => app.status(error),
+                    Ok(params) => {
+                        clear_preview_error(app);
+                        super::select::shapes::committed(app, spec.command, &result.fields, params);
+                    }
                 }
             }
             app.addon_dialogs.open = None;
