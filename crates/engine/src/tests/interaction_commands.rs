@@ -1173,6 +1173,40 @@ fn an_extend_drag_after_a_command_renumbers_an_other_path_ends_without_an_edit()
     }
 }
 
+/// An Extend Path drag with All Selected Paths on, and a command during it that deletes a path:
+/// another selected path the drag would change is left out and the drag still extends the dragged
+/// path, as a move drag leaves out an object a command removed; the dragged path deleted ends the
+/// drag without an edit of its own. Either way the deletion stays, as a step of its own.
+#[test]
+fn an_extend_drag_after_a_command_deletes_a_path() {
+    for (real_time, delete_dragged) in [(true, false), (false, false), (true, true), (false, true)] {
+        let at = format!("real time {real_time}, dragged deleted {delete_dragged}");
+        let mut s = Session::new();
+        s.prefs.real_time_drawing = real_time;
+        s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+        let id = |v: serde_json::Value| NodeId(v["id"].as_u64().unwrap());
+        let dragged = id(s.execute("path.create", &json!({"d": "M100 100 L200 100"})).unwrap());
+        let other = id(s.execute("path.create", &json!({"d": "M100 200 L200 200"})).unwrap());
+        s.execute("select.set", &json!({"ids": [dragged.0, other.0]})).unwrap();
+        s.select_tool("extendPath", view()).unwrap();
+        s.set_tool_option("intersections", &json!(false));
+        let steps = s.doc().unwrap().history.undo.len();
+        let gone = if delete_dragged { dragged } else { other };
+        drag_with(&mut s, &[(200.0, 100.0), (210.0, 100.0), (230.0, 100.0), (240.0, 100.0)], |s| {
+            s.execute("edit.clear", &json!({"ids": [gone.0]})).unwrap();
+        });
+        assert!(!s.in_interaction(), "{at}");
+        assert!(s.doc().unwrap().doc.node(gone).is_none(), "{at}: the deletion stays");
+        if delete_dragged {
+            assert_eq!(s.doc().unwrap().history.undo.len(), steps + 1, "{at}: only the deletion is a step");
+        } else {
+            let end = s.doc().unwrap().doc.node(dragged).and_then(|n| n.path_data()).unwrap().subpaths[0].anchors.last().unwrap().p;
+            assert!((end.x - 240.0).abs() < 1e-6, "{at}: the dragged path is extended: {end:?}");
+            assert_eq!(s.doc().unwrap().history.undo.len(), steps + 2, "{at}: the deletion, then the drag");
+        }
+    }
+}
+
 /// An Extend Path drag naming one compound path's many subpaths, with a command during it: the
 /// check that the drag's paths kept their layout compares each path once, not once per subpath.
 #[test]
