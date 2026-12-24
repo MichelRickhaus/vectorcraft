@@ -72,7 +72,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Extend Path",
             [],
             None,
-            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (one whose change would pass 1000000 pt either way, or with Keep Shared Points Together on one sharing a point with an end already changing but landing elsewhere, takes no change of its own (with Keep Shared Points Together it may still follow an end it shares a point with; a guide, or a path outside the isolated object, can't follow (nor can the dragged path's own other subpaths when the dragged path is one), so it is not left out for sharing a point, and moves no shared point itself; one on a path locked or hidden since it was picked is left out too), is counted in skipped, and `warning` says so) (at most 10000 more ends to change with it, each taken once however often it is named; once the changed paths would hold more than 1000000 anchors, that end and the rest are left out, counted in skipped, and `warning` says so; by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it, except on a subpath whose anchor count this extend changes (its own change leaves it as it is) → {id, length (pt), changed and skipped (with also)}",
+            "{id, subpath?: index (0), end: \"start\"|\"end\", length?: pt (negative shortens; never all of it), to?: [x, y] (instead of length: the length that brings the end nearest this point), mode?: \"straight\"|\"bezier\" (stretch the last segment's curve, no anchor added)|\"arc\" (along a circle, at most half way round)|\"spiral\" (along a spiral that tightens as it goes, until its radius is a fiftieth of where it started) (\"straight\"), radius?: \"match\" (the radius of the circle the end curves along; the default)|{scale: 0.01..100 (that radius times this)}|{fixed: pt 0.01..1000000}, straightRadius?: pt 0.01..1000000 (where the end is straight, bend with this radius instead of carrying on straight), reverse?: bool (false: bend the other way), winding?: 0.001..0.99 (0.4096; how much a spiral's radius shrinks for each unit it runs), also?: [{id, subpath?, end, factor?: 0..2 (1; that end's change times this)}…] (one whose change would pass 1000000 pt either way, or with Keep Shared Points Together on one sharing a point with an end already changing but landing elsewhere, takes no change of its own (with Keep Shared Points Together it may still follow an end it shares a point with; a guide, or a path outside the isolated object, can't follow (nor can the dragged path's own other subpaths when the dragged path is one), so it is not left out for sharing a point, and moves no shared point itself; one on a path locked or hidden since it was picked is left out too), is counted in skipped, and `warning` says so) (at most 10000 more ends to change with it, each taken once however often it is named; a subpath takes one change, so the other end of one already changing, the dragged subpath's included, is left out and counted in skipped; once the changed paths would hold more than 1000000 anchors, that end and the rest are left out, counted in skipped, and `warning` says so; by the same length, or with share: true by the same share of each one's own length; one too short to shorten that much is left as it is), share?: bool (false)} lengthen an open path at an end the way it runs there, or shorten it back along itself, as one undo step; with Keep Shared Points Together on, anchors coincident with an end that moves go with it, except on a subpath whose anchor count this extend changes (its own change leaves it as it is) → {id, length (pt), changed and skipped (with also)}",
             has_doc,
             extend
         ),
@@ -502,6 +502,7 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     let mut parted = 0usize;
     let mut locked = 0usize;
     let mut over = 0usize;
+    let mut second = 0usize;
     if let Some(also) = p.get("also").filter(|v| !v.is_null()) {
         let list = also.as_array().ok_or_else(|| bad(C, "`also` must be a list of {id, subpath?, end}"))?;
         if list.len() > MAX_ALSO {
@@ -510,11 +511,19 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
         // The dragged path's own length, measured only when a share needs it.
         let own = if share && !list.is_empty() { subpath_length(&sp) } else { 0.0 };
         // The ends named so far, changed or left out: one named again is taken once, before any
-        // work on its path.
-        let mut seen = std::collections::HashSet::from([(id, si)]);
+        // work on its path. The two ends of a subpath are two ends.
+        let mut seen = std::collections::HashSet::from([(id, si, at_start)]);
+        // The subpaths changing: one takes one change, so its other end is left out.
+        let mut changing = std::collections::HashSet::from([(id, si)]);
         for e in list {
             let oid = checked_id(s, e.get("id").unwrap_or(&Value::Null), C)?;
-            if !seen.insert((oid, usize_opt(e, "subpath", C)?.unwrap_or(0))) {
+            let osi = usize_opt(e, "subpath", C)?.unwrap_or(0);
+            if !seen.insert((oid, osi, text_param(e, "end", C)? == Some("start"))) {
+                continue;
+            }
+            if changing.contains(&(oid, osi)) {
+                skipped += 1;
+                second += 1;
                 continue;
             }
             // Past the anchors the batch may hold, the rest are left out without being worked out.
@@ -551,6 +560,7 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
                         continue;
                     }
                     changed += usize::from(n != osp);
+                    changing.insert((oid, osi));
                     changes.push((oid, osi, n, (ostart, by)));
                 }
                 None => skipped += 1,
@@ -631,6 +641,9 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     let mut notes = vec![];
     if too_far > 0 {
         notes.push(format!("{too_far} other end(s) would change by more than 1000000 pt and take no change of their own"));
+    }
+    if second > 0 {
+        notes.push(format!("{second} other end(s) on a subpath already changing at its other end take no second change"));
     }
     if over > 0 {
         notes.push(format!("{over} other end(s) left out, as the changed paths would hold more than {MAX_BATCH_ANCHORS} anchors"));

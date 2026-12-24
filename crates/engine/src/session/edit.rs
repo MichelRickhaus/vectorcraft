@@ -19,6 +19,8 @@ thread_local! {
     static PREVIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many resize trials ran the derived geometry passes on this thread.
     static SNAP_CANDIDATE_REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many paths an Extend Path drag's check after a command compared on this thread.
+    static EXTEND_PATH_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many times [`Session::preview`] has run on this thread.
@@ -30,6 +32,12 @@ pub(crate) fn previews_run() -> usize {
 #[cfg(test)]
 pub(crate) fn snap_candidate_refreshes() -> usize {
     SNAP_CANDIDATE_REFRESHES.get()
+}
+
+/// How many paths an Extend Path drag's check after a command has compared on this thread.
+#[cfg(test)]
+pub(crate) fn extend_path_checks() -> usize {
+    EXTEND_PATH_CHECKS.get()
 }
 
 /// Rebuild derived geometry and put changed path attachments back at their stops.
@@ -1869,11 +1877,21 @@ fn ends_renumbered(preview: Option<&(String, Value)>, began: &Document, doc: &Do
     fn path(d: &Document, id: vectorcraft_doc::NodeId) -> Option<&[craft_geom::SubPath]> {
         d.node(id).and_then(|n| n.path_data()).map(|p| p.subpaths.as_slice())
     }
-    let also = p.get("also").and_then(Value::as_array).into_iter().flatten().filter_map(|e| e.get("id"));
-    p.get("id").into_iter().chain(also).filter_map(Value::as_u64).map(vectorcraft_doc::NodeId).any(|id| match (path(began, id), path(doc, id)) {
-        (Some(was), Some(now)) => !moved_whole(was, now),
-        _ => false,
+    extend_paths(p).into_iter().any(|id| {
+        #[cfg(test)]
+        EXTEND_PATH_CHECKS.set(EXTEND_PATH_CHECKS.get() + 1);
+        match (path(began, id), path(doc, id)) {
+            (Some(was), Some(now)) => !moved_whole(was, now),
+            _ => false,
+        }
     })
+}
+
+/// The paths an Extend Path preview `p` names, by its `id` and its `also` list, each once: one
+/// path can be named once for each of its subpaths.
+fn extend_paths(p: &Value) -> std::collections::BTreeSet<vectorcraft_doc::NodeId> {
+    let also = p.get("also").and_then(Value::as_array).into_iter().flatten().filter_map(|e| e.get("id"));
+    p.get("id").into_iter().chain(also).filter_map(Value::as_u64).map(vectorcraft_doc::NodeId).collect()
 }
 
 /// Whether the subpaths `now` are the subpaths `was` moved by one offset: the same number of each,

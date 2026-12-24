@@ -1944,6 +1944,32 @@ fn extend_bounds_the_anchors_of_a_batch() {
     assert!(r["warning"].as_str().is_some_and(|w| w.contains("1000000 anchors")), "{r}");
 }
 
+/// Review: the two ends of one subpath are two ends. One left out (too far) leaves the other free
+/// to change; one subpath takes one change in an extend, so the other end of a subpath already
+/// changing (the dragged subpath's too) is left out, counted and named, not dropped unsaid.
+#[test]
+fn the_other_end_of_a_subpath_is_its_own_end() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let both = json!([{"id": b.0, "end": "start", "factor": 2}, {"id": b.0, "end": "end", "factor": 1}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 600000, "also": both})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(1)), "the start too far, the end changes: {r}");
+    let end = path(&s, b).subpaths[0].anchors.last().unwrap().p;
+    assert!((end.x - 600100.0).abs() < 1e-3, "{end:?}");
+
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let also = json!([{"id": a.0, "end": "start"}, {"id": b.0, "end": "start"}, {"id": b.0, "end": "end"}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(2)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("already changing")), "{r}");
+    let pb = path(&s, b);
+    assert!((pb.subpaths[0].anchors[0].p.x + 20.0).abs() < 1e-6, "b's start changes: {:?}", pb.subpaths[0].anchors[0].p);
+    assert!((pb.subpaths[0].anchors.last().unwrap().p.x - 100.0).abs() < 1e-6, "b's end takes no second change");
+}
+
 /// Review: an end named twice is taken once, whether its first naming changed it or left it out,
 /// so a long list naming one large path again and again does its work once.
 #[test]

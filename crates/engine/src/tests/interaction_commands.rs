@@ -1173,6 +1173,28 @@ fn an_extend_drag_after_a_command_renumbers_an_other_path_ends_without_an_edit()
     }
 }
 
+/// An Extend Path drag naming one compound path's many subpaths, with a command during it: the
+/// check that the drag's paths kept their layout compares each path once, not once per subpath.
+#[test]
+fn an_extend_drag_checks_each_named_path_once_after_a_command() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let id = |v: serde_json::Value| NodeId(v["id"].as_u64().unwrap());
+    let dragged = id(s.execute("path.create", &json!({"d": "M100 100 L200 100"})).unwrap());
+    let d: String = (0..50).map(|i| format!("M100 {} L150 {} ", 150 + 4 * i, 150 + 4 * i)).collect();
+    let other = id(s.execute("path.create", &json!({"d": d})).unwrap());
+    s.execute("select.set", &json!({"ids": [dragged.0, other.0]})).unwrap();
+    s.select_tool("extendPath", view()).unwrap();
+    s.set_tool_option("intersections", &json!(false));
+    let mut checks = None;
+    drag_with(&mut s, &[(200.0, 100.0), (210.0, 100.0), (230.0, 100.0)], |s| {
+        let before = crate::session::extend_path_checks();
+        s.execute("path.create", &json!({"d": "M300 350 L350 350"})).unwrap();
+        checks = Some(crate::session::extend_path_checks() - before);
+    });
+    assert_eq!(checks, Some(2), "the dragged path and the compound path, once each");
+}
+
 /// A Direct Selection drag of an anchor, with a command during it that moves the path: the drag
 /// goes on and moves the same anchor of the moved path.
 #[test]
