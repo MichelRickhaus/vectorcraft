@@ -31,7 +31,7 @@ static SPEC: Spec = Spec { command: COMMAND, params, found: Some(found), pin_ope
 static EDIT_SPEC: Spec = Spec { command: EDIT, params, found: Some(found), pin_opening_artboard: false };
 
 /// The New Seed button and keeping the values OK used.
-pub(crate) static EXTRAS: Extras = Extras { act, done };
+pub(crate) static EXTRAS: Extras = Extras { act, watch, done };
 
 /// The New Seed button's action.
 const NEW_SEED: &str = "newSeed";
@@ -39,8 +39,10 @@ const NEW_SEED: &str = "newSeed";
 /// The largest seed the Seed field holds.
 const SEED_MAX: i64 = 999_999_999;
 
-/// The fields (not shown) holding a fill's seed that is larger than the Seed field holds, and the
-/// seed the field showed for it: while the field still shows that, the fill keeps its own seed.
+/// The fields (not shown) holding a fill's seed that is larger than the Seed field holds (as the
+/// JSON the fill has, so it reaches the command unchanged), and the seed the field showed for it.
+/// Until the Seed field is changed or New Seed is pressed, the fill keeps its own seed; after that,
+/// the stored seed is dropped (made empty).
 const STORED_SEED: &str = "storedSeed";
 const SHOWN_SEED: &str = "shownSeed";
 
@@ -123,10 +125,10 @@ fn params(f: &DialogFields) -> Value {
         p["opacity"] = json!([f.number("opacityMin").unwrap_or(0.0), f.number("opacityMax").unwrap_or(100.0)]);
     }
     // A seed too large for the field, left alone, stays as the fill has it.
-    if let Some(stored) = f.text(STORED_SEED).and_then(|t| t.parse::<u64>().ok())
+    if let Some(stored) = f.text(STORED_SEED).and_then(|t| serde_json::from_str::<Value>(t).ok())
         && f.int("seed") == f.int(SHOWN_SEED)
     {
-        p["seed"] = json!(stored);
+        p["seed"] = stored;
     }
     // Opened on a fill: that fill changes, whatever is selected by then.
     if let Some(fill) = f.int(FILL) {
@@ -170,11 +172,21 @@ fn found(dialog: &mut HostedParamDialog, answer: Result<&Value, &str>) {
     dialog.set_notes(answer.map(|a| vec![placed(a).into()]).unwrap_or_default());
 }
 
+/// Drops a stored large seed once the Seed field shows another value: changed back later, the
+/// field's own value is used.
+fn watch(dialog: &mut HostedParamDialog) {
+    let f = dialog.fields();
+    if f.text(STORED_SEED).is_some_and(|t| !t.is_empty()) && f.int("seed") != f.int(SHOWN_SEED) {
+        dialog.set_field(STORED_SEED, FieldValue::Text(String::new()));
+    }
+}
+
 /// New Seed: a seed other than the one in the field.
 fn act(dialog: &mut HostedParamDialog, action: &str) {
     if action != NEW_SEED {
         return;
     }
+    dialog.set_field(STORED_SEED, FieldValue::Text(String::new()));
     let now = dialog.fields().int("seed");
     let seed = (1u64..).map(|i| (std::collections::hash_map::RandomState::new().hash_one(i) % 1_000_000_000) as i64).find(|s| Some(*s) != now);
     dialog.set_field("seed", FieldValue::Int(seed.unwrap_or(1)));
@@ -224,7 +236,8 @@ pub(crate) fn open(app: &mut VectorcraftApp) -> Result<Value, String> {
     let mut fields = crate::dialogs::form::fields_of(&rows(), defaults.as_object().ok_or("no defaults")?);
     if let Some((id, kept)) = &fill {
         fields.set(FILL, FieldValue::Int(id.0 as i64));
-        if let Some(seed) = kept.get("seed").and_then(Value::as_u64).filter(|s| *s > SEED_MAX as u64) {
+        // Whole numbers beyond the field, also written as floats (1e16): the engine reads them as such.
+        if let Some(seed) = kept.get("seed").filter(|s| s.as_f64().is_some_and(|v| v > SEED_MAX as f64 && v.fract() == 0.0)) {
             fields.set("seed", FieldValue::Int(SEED_MAX));
             fields.set(STORED_SEED, FieldValue::Text(seed.to_string()));
             fields.set(SHOWN_SEED, FieldValue::Int(SEED_MAX));

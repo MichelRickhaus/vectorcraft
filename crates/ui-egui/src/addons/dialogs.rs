@@ -44,6 +44,8 @@ impl Spec {
 pub(crate) struct Extras {
     /// Answers a press of the dialog's own button `action`.
     pub act: fn(&mut HostedParamDialog, &str),
+    /// Looks at the dialog's values each pass while it is open, before Preview reads them.
+    pub watch: fn(&mut HostedParamDialog),
     /// Runs after the command OK ran succeeded, with the dialog's values and the command's answer.
     pub done: fn(&mut VectorcraftApp, &DialogFields, &Value),
 }
@@ -244,6 +246,9 @@ fn pump_commit(app: &mut VectorcraftApp) {
     let extras = extras(spec.command);
     let live = host.with(|h| {
         h.get_mut_by_id::<HostedParamDialog>(id).map(|d| {
+            if let Some(extras) = extras {
+                (extras.watch)(d);
+            }
             if let (Some(action), Some(extras)) = (d.take_action(), extras) {
                 (extras.act)(d, &action);
             }

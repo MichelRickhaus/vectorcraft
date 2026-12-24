@@ -309,3 +309,45 @@ fn a_large_seed_the_field_cannot_hold_is_kept() {
         assert_eq!(app.session.doc().unwrap().doc.node(g).unwrap().pack_fill().unwrap().params["seed"], json!(42));
     }
 }
+
+/// The boxes of a fill's copies, to tell one arrangement from another.
+fn arrangement(app: &VectorcraftApp, g: NodeId) -> Vec<Option<craft_geom::Rect>> {
+    let d = &app.session.doc().unwrap().doc;
+    d.node(g).unwrap().children().unwrap().iter().skip(2).map(|c| c.geometric_bounds()).collect()
+}
+
+/// A large seed replaced in the field stays replaced, even when the field is set back to the value
+/// it showed on opening.
+#[test]
+fn a_large_seed_replaced_in_the_field_stays_replaced() {
+    let (mut app, _, _) = app();
+    let g = id(&app.run("addon.packFill.make", json!({"copies": 6, "seed": 5_000_000_000_000u64})).unwrap());
+    app.run("select.set", json!({"ids": [g.0]})).unwrap();
+    host::open_item(&mut app, "Arrange Tools", "Fill Shape with Copies…");
+    let dlg = host::dialog_id(&app);
+    host::frame(&mut app);
+    host::set(&app, dlg, "seed", json!(42));
+    host::frame(&mut app);
+    host::set(&app, dlg, "seed", json!(999_999_999));
+    host::frame(&mut app);
+    assert!(host::confirm(&app, dlg));
+    host::frame(&mut app);
+    assert_eq!(app.session.doc().unwrap().doc.node(g).unwrap().pack_fill().unwrap().params["seed"], json!(999_999_999));
+}
+
+/// A large seed written as a whole float (1e16, by a script or in a file) is kept too, and OK
+/// gives the same arrangement.
+#[test]
+fn a_large_seed_written_as_a_float_is_kept() {
+    let (mut app, _, _) = app();
+    let g = id(&app.run("addon.packFill.make", json!({"copies": 6, "seed": 1e16})).unwrap());
+    let before = arrangement(&app, g);
+    app.run("select.set", json!({"ids": [g.0]})).unwrap();
+    host::open_item(&mut app, "Arrange Tools", "Fill Shape with Copies…");
+    let dlg = host::dialog_id(&app);
+    host::frame(&mut app);
+    assert!(host::confirm(&app, dlg));
+    host::frame(&mut app);
+    assert_eq!(app.session.doc().unwrap().doc.node(g).unwrap().pack_fill().unwrap().params["seed"], json!(1e16));
+    assert_eq!(arrangement(&app, g), before, "the same arrangement");
+}
