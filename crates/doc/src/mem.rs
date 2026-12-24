@@ -286,6 +286,7 @@ fn node_bytes(n: &Node, other: Option<&Node>, counted: &mut HashSet<usize>) -> u
             .map_or(0, |m| ALLOC + size_of::<crate::color_mask::ColorMask>() + m.key.capacity() + m.from.capacity() + m.colors.capacity() * 3);
         b += e.trace.as_ref().map_or(0, |t| ALLOC + size_of::<Value>() + json_bytes(t));
         b += e.flare.as_ref().map_or(0, |f| ALLOC + size_of::<crate::flare::FlareSpec>() + json_bytes(&f.params));
+        b += e.pack_fill.as_ref().map_or(0, |f| ALLOC + size_of::<crate::pack_fill::PackFillSpec>() + json_bytes(&f.params));
         b += e
             .generated
             .as_ref()
