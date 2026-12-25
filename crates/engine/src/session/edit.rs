@@ -19,6 +19,8 @@ thread_local! {
     static PREVIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many resize trials ran the derived geometry passes on this thread.
     static SNAP_CANDIDATE_REFRESHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many paths an Extend Path drag's check after a command compared on this thread.
+    static EXTEND_PATH_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many times [`Session::preview`] has run on this thread.
@@ -30,6 +32,12 @@ pub(crate) fn previews_run() -> usize {
 #[cfg(test)]
 pub(crate) fn snap_candidate_refreshes() -> usize {
     SNAP_CANDIDATE_REFRESHES.get()
+}
+
+/// How many paths an Extend Path drag's check after a command has compared on this thread.
+#[cfg(test)]
+pub(crate) fn extend_path_checks() -> usize {
+    EXTEND_PATH_CHECKS.get()
 }
 
 /// Rebuild derived geometry and put changed path attachments back at their stops.
@@ -1065,7 +1073,7 @@ impl Session {
             };
         // Path edits can change which points the drag's indices name, and text edits can change
         // which characters a field's byte offsets name. An invalid target ends the interaction.
-        if renumbered(&it.selection, &it.doc, &st.doc) || field_changed {
+        if renumbered(&it.selection, &it.doc, &st.doc) || ends_renumbered(it.preview.as_ref(), &it.doc, &st.doc) || field_changed {
             self.clear_deferred_overlay_cache();
             return;
         }
@@ -1859,6 +1867,31 @@ fn renumbered(selection: &Selection, began: &Document, doc: &Document) -> bool {
         (Some(was), Some(now)) => !moved_whole(was, now),
         (was, now) => was.is_some() != now.is_some(),
     })
+}
+
+/// Whether a path whose ends an Extend Path preview names by subpath index and side (its `id` and
+/// the `also` list, kept from the drag's start) is other in `doc` than in `began` in more than a
+/// move: the same indices may name other subpaths, or the other ends, so the drag can't go on.
+fn ends_renumbered(preview: Option<&(String, Value)>, began: &Document, doc: &Document) -> bool {
+    let Some((_, p)) = preview.filter(|(cmd, _)| cmd == "addon.pathtools.extend") else { return false };
+    fn path(d: &Document, id: vectorcraft_doc::NodeId) -> Option<&[craft_geom::SubPath]> {
+        d.node(id).and_then(|n| n.path_data()).map(|p| p.subpaths.as_slice())
+    }
+    extend_paths(p).into_iter().any(|id| {
+        #[cfg(test)]
+        EXTEND_PATH_CHECKS.set(EXTEND_PATH_CHECKS.get() + 1);
+        match (path(began, id), path(doc, id)) {
+            (Some(was), Some(now)) => !moved_whole(was, now),
+            _ => false,
+        }
+    })
+}
+
+/// The paths an Extend Path preview `p` names, by its `id` and its `also` list, each once: one
+/// path can be named once for each of its subpaths.
+fn extend_paths(p: &Value) -> std::collections::BTreeSet<vectorcraft_doc::NodeId> {
+    let also = p.get("also").and_then(Value::as_array).into_iter().flatten().filter_map(|e| e.get("id"));
+    p.get("id").into_iter().chain(also).filter_map(Value::as_u64).map(vectorcraft_doc::NodeId).collect()
 }
 
 /// Whether the subpaths `now` are the subpaths `was` moved by one offset: the same number of each,

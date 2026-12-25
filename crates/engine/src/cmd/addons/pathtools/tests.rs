@@ -126,6 +126,59 @@ fn the_brush_tool_is_one_undo_step_per_stroke() {
 }
 
 #[test]
+fn extend_changes_the_other_ends_given_with_it_in_one_step() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
+    let b = line(&mut s, &[(0.0, 200.0), (50.0, 200.0)], false);
+    let n = steps(&s);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": [{"id": b.0, "end": "end"}]})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(0)), "{r}");
+    assert!((path(&s, b).length() - 70.0).abs() < 1e-6, "the same length");
+    assert_eq!(steps(&s), n + 1, "one undo step");
+    // By share: the shorter path grows by the same share of its own length.
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 12, "share": true, "also": [{"id": b.0, "end": "start"}]}))
+        .unwrap();
+    assert!((path(&s, b).length() - 70.0 * 1.1).abs() < 1e-3, "{}", path(&s, b).length());
+    // A factor scales one end's change: the tool's random variation.
+    let c = line(&mut s, &[(0.0, 400.0), (100.0, 400.0)], false);
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": [{"id": c.0, "end": "end", "factor": 1.5}]})).unwrap();
+    assert!((path(&s, c).length() - 130.0).abs() < 1e-6, "{}", path(&s, c).length());
+    assert!(
+        s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 5, "also": [{"id": c.0, "end": "end", "factor": 3}]}))
+            .is_err()
+    );
+    // Each other end's change stays within the limit, after its factor or share (review): one past
+    // it stays as it is and the reply warns, so the tool's status bar says why.
+    let before_c = path(&s, c).length();
+    let far = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 900000, "also": [{"id": c.0, "end": "end", "factor": 2}]}))
+        .unwrap();
+    assert_eq!((far["changed"].clone(), far["skipped"].clone()), (json!(1), json!(1)), "{far}");
+    assert!(far["warning"].as_str().is_some_and(|w| w.contains("1000000 pt")), "{far}");
+    assert_eq!(path(&s, c).length(), before_c, "left as it was");
+    s.execute("edit.undo", &json!({})).unwrap();
+    let short = line(&mut s, &[(0.0, 500.0), (1.0, 500.0)], false);
+    let long = line(&mut s, &[(0.0, 600.0), (1000.0, 600.0)], false);
+    let far = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": short.0, "end": "end", "length": 2000, "share": true, "also": [{"id": long.0, "end": "end"}]}),
+        )
+        .unwrap();
+    assert_eq!(far["skipped"], json!(1), "by share, 2000 times its own 1000 pt: {far}");
+    assert_eq!(path(&s, long).length(), 1000.0);
+    // An arc with a radius for straight ends bends a straight line; reversed, the other way.
+    let side = |s: &mut Session, reverse: bool| {
+        let l = line(s, &[(0.0, 300.0), (100.0, 300.0)], false);
+        let p = json!({"id": l.0, "end": "end", "length": 40, "mode": "arc", "straightRadius": 50, "reverse": reverse});
+        s.execute("addon.pathtools.extend", &p).unwrap();
+        path(s, l).subpaths[0].anchors.last().unwrap().p.y - 300.0
+    };
+    let (one, other) = (side(&mut s, false), side(&mut s, true));
+    assert!(one.abs() > 1.0 && one.signum() != other.signum(), "{one} {other}");
+}
+
+#[test]
 fn extend_lengthens_and_shortens_an_end() {
     let mut s = session();
     let l = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
@@ -147,7 +200,10 @@ fn extend_lengthens_and_shortens_an_end() {
             json!({"id": l.0, "end": "end"}),
             json!({"id": l.0, "end": "middle", "length": 5}),
             json!({"id": l.0, "end": "end", "length": 5, "to": [1, 1]}),
-            json!({"id": l.0, "end": "end", "length": 5, "mode": "spiral"}),
+            json!({"id": l.0, "end": "end", "length": 5, "mode": "helix"}),
+            json!({"id": l.0, "end": "end", "length": 5, "radius": {"scale": 0}}),
+            json!({"id": l.0, "end": "end", "length": 5, "winding": 2}),
+            json!({"id": l.0, "end": "end", "length": 5, "also": [{"id": sq.0, "end": "end"}]}),
             json!({"id": l.0, "end": "end", "length": -1000}),
             json!({"id": l.0, "end": "end", "length": 1e9}),
             json!({"id": l.0, "end": "end", "to": [1]}),
@@ -1631,4 +1687,310 @@ fn expand_dashes_refuses_without_dashes_and_past_the_limit() {
     refuses(&mut s, "addon.pathtools.expandDashes", &[json!({})]);
     s.execute("stroke.set", &json!({"dash": [50, 50]})).unwrap();
     assert_eq!(s.execute("addon.pathtools.expandDashes", &json!({})).unwrap()["dashes"], json!(1000));
+}
+
+/// Review: `changed` counts the subpaths an extend changed, not every end it was given.
+#[test]
+fn extend_counts_only_the_ends_it_changed() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let r = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "subpath": 0, "end": "end", "length": 0, "also": [{"id": b.0, "end": "end"}]}))
+        .unwrap();
+    assert_eq!(r["changed"], json!(0), "{r}");
+    let r = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": a.0, "subpath": 0, "end": "end", "length": 10, "also": [{"id": b.0, "end": "end", "factor": 0}]}),
+        )
+        .unwrap();
+    assert_eq!(r["changed"], json!(1), "a zero factor changes nothing: {r}");
+}
+
+/// Review: with Keep Shared Points Together, a subpath that loses anchors in the same batch moves
+/// none of its old anchors (their indices name others afterwards).
+#[test]
+fn shared_points_leave_a_path_that_lost_anchors_alone() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0), (110.0, 0.0)], false);
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "subpath": 0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end"}]})).unwrap();
+    let pb = path(&s, b);
+    let last = pb.subpaths[0].anchors.last().unwrap().p;
+    assert!((last.x - 90.0).abs() < 1e-6 && last.y.abs() < 1e-6, "{last:?}");
+}
+
+/// Review: with Keep Shared Points Together, two ends sharing a point that the batch would move
+/// apart stay together: the other end is left out of the batch and follows the dragged one.
+#[test]
+fn shared_ends_the_batch_would_part_stay_together() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let r = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end", "factor": 0.5}]}))
+        .unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("sharing a point")), "{r}");
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!(end(a).distance(end(b)) < 1e-6, "{:?} {:?}", end(a), end(b));
+    assert!((end(a).x - 80.0).abs() < 1e-6);
+}
+
+/// Review: an end that Keep Shared Points Together can't move (here outside the isolated object)
+/// can't follow the dragged end, so it takes its own change instead of being left behind.
+#[test]
+fn a_shared_end_that_cannot_follow_takes_its_own_change() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    s.execute("object.isolate", &json!({"id": a.0})).unwrap();
+    let r = s
+        .execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end", "factor": 0.5}]}))
+        .unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(0)), "{r}");
+    assert!(r.get("warning").is_none(), "{r}");
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!((end(a).x - 80.0).abs() < 1e-6 && (end(b).x - 90.0).abs() < 1e-6, "{:?} {:?}", end(a), end(b));
+}
+
+/// Review: an end outside the isolated object takes its own change but moves no shared point in it:
+/// a point shared with the dragged end follows the dragged end, even when the outside end is
+/// nearer the start of the sort by x.
+#[test]
+fn an_end_outside_the_isolated_object_moves_no_shared_point_in_it() {
+    let mut s = session();
+    s.set_tool_options(
+        Some(vectorcraft_tools::addons::shared_edge::ID),
+        &serde_json::Map::from_iter([("together".to_string(), json!(true)), ("tolerance".to_string(), json!(1.0))]),
+    );
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let c = line(&mut s, &[(100.0, -50.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(99.5, 50.0), (99.5, 0.0)], false);
+    s.execute("select.set", &json!({"ids": [a.0, c.0]})).unwrap();
+    let g = s.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.isolate", &json!({"id": g})).unwrap();
+    s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": [{"id": b.0, "end": "end", "factor": 0.5}]}))
+        .unwrap();
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!((end(a).x - 80.0).abs() < 1e-6, "{:?}", end(a));
+    assert!(end(c).distance(end(a)) < 1e-6, "the shared point follows the dragged end: {:?} {:?}", end(c), end(a));
+    assert!((end(b).y - 10.0).abs() < 1e-6, "the outside end takes its own change: {:?}", end(b));
+}
+
+/// Review: an end outside the isolated object doesn't hold back an end inside it that shares its
+/// point: the outside end moves no shared point, so the inside one takes its own change.
+#[test]
+fn an_end_outside_the_isolated_object_holds_back_no_end_inside_it() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = line(&mut s, &[(0.0, 0.0), (200.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let c = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    s.execute("select.set", &json!({"ids": [a.0, c.0]})).unwrap();
+    let g = s.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.isolate", &json!({"id": g})).unwrap();
+    let also = json!([{"id": b.0, "end": "end", "factor": 0.5}, {"id": c.0, "end": "end"}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": -20, "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(3), json!(0)), "{r}");
+    assert!(r.get("warning").is_none(), "{r}");
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!(
+        (end(a).x - 180.0).abs() < 1e-6 && (end(b).x - 90.0).abs() < 1e-6 && (end(c).x - 80.0).abs() < 1e-6,
+        "{:?} {:?} {:?}",
+        end(a),
+        end(b),
+        end(c)
+    );
+}
+
+/// Review: every move of the dragged path, on any of its subpaths, holds back an end sharing its
+/// point, even when the dragged path is outside the isolated object: the shared point follows the
+/// dragged path, so that end follows it too and they stay together.
+#[test]
+fn the_dragged_paths_other_subpath_holds_back_an_end_sharing_its_point() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let a = id_of(&s.execute("path.create", &json!({"d": "M0 50 L200 50 M0 0 L100 0"})).unwrap());
+    let c = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    s.execute("select.set", &json!({"ids": [c.0]})).unwrap();
+    let g = s.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+    s.execute("object.isolate", &json!({"id": g})).unwrap();
+    let also = json!([{"id": a.0, "subpath": 1, "end": "end"}, {"id": c.0, "end": "end", "factor": 0.5}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "subpath": 0, "end": "end", "length": -20, "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(1)), "{r}");
+    let end = |id, si: usize| path(&s, id).subpaths[si].anchors.last().unwrap().p;
+    assert!((end(a, 1).x - 80.0).abs() < 1e-6, "{:?}", end(a, 1));
+    assert!(end(c, 0).distance(end(a, 1)) < 1e-6, "they stay together: {:?} {:?}", end(c, 0), end(a, 1));
+}
+
+/// Review: the order of `also` doesn't matter: an end sharing a point with the dragged path's other
+/// subpath follows that subpath whether it comes before it in the list or after, with the dragged
+/// path inside the isolated object or outside it.
+#[test]
+fn an_end_sharing_the_dragged_paths_point_follows_it_in_either_order() {
+    for outside in [false, true] {
+        for e_first in [false, true] {
+            let mut s = session();
+            s.set_tool_options(
+                Some(vectorcraft_tools::addons::shared_edge::ID),
+                &serde_json::Map::from_iter([("together".to_string(), json!(true))]),
+            );
+            let d = id_of(&s.execute("path.create", &json!({"d": "M0 50 L200 50 M0 0 L100 0"})).unwrap());
+            let e = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+            if outside {
+                s.execute("select.set", &json!({"ids": [e.0]})).unwrap();
+                let g = s.execute("object.group", &json!({})).unwrap()["id"].as_u64().unwrap();
+                s.execute("object.isolate", &json!({"id": g})).unwrap();
+            }
+            let (d1, e1) = (json!({"id": d.0, "subpath": 1, "end": "end"}), json!({"id": e.0, "end": "end", "factor": 0.5}));
+            let also = if e_first { json!([e1, d1]) } else { json!([d1, e1]) };
+            let r = s.execute("addon.pathtools.extend", &json!({"id": d.0, "subpath": 0, "end": "end", "length": -20, "also": also})).unwrap();
+            let case = format!("outside {outside}, E first {e_first}: {r}");
+            assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(1)), "{case}");
+            let end = |id, si: usize| path(&s, id).subpaths[si].anchors.last().unwrap().p;
+            assert!((end(d, 1).x - 80.0).abs() < 1e-6, "{case}: {:?}", end(d, 1));
+            assert!(end(e, 0).distance(end(d, 1)) < 1e-6, "{case}: they stay together: {:?} {:?}", end(e, 0), end(d, 1));
+        }
+    }
+}
+
+/// Review: two subpaths of the dragged path meeting at a point, both changed (as the tool does with
+/// All Selected Paths on) and keeping their anchor counts: the dragged end wins and the other subpath's end, which would land
+/// elsewhere, follows it, rather than the two parting or the drag being refused.
+#[test]
+fn the_dragged_paths_other_subpath_meeting_the_dragged_end_follows_it() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let d = id_of(&s.execute("path.create", &json!({"d": "M0 0 L100 0 M100 0 L100 100"})).unwrap());
+    let also = json!([{"id": d.0, "subpath": 1, "end": "start"}]);
+    // Bezier stretches the end segments, so neither subpath's anchor count changes.
+    let r =
+        s.execute("addon.pathtools.extend", &json!({"id": d.0, "subpath": 0, "end": "end", "length": 20, "mode": "bezier", "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("sharing a point")), "{r}");
+    let pd = path(&s, d);
+    let (dragged, other) = (pd.subpaths[0].anchors.last().unwrap().p, pd.subpaths[1].anchors[0].p);
+    assert!((dragged.x - 120.0).abs() < 1e-6 && dragged.y.abs() < 1e-6, "{dragged:?}");
+    assert!(other.distance(dragged) < 1e-6, "the other subpath's end follows the dragged end: {other:?} {dragged:?}");
+}
+
+/// Review: a dragged path that Keep Shared Points Together can't move (here outside the isolated
+/// object; only a command can drag one, the tool takes paths in it) has other subpaths that can't
+/// follow its dragged end either. Leaving one out would leave it where it was and say it follows, so
+/// each takes its own change, as any end that can't follow does.
+#[test]
+fn a_dragged_path_that_cannot_follow_changes_its_other_subpaths_too() {
+    let mut s = session();
+    s.set_tool_options(Some(vectorcraft_tools::addons::shared_edge::ID), &serde_json::Map::from_iter([("together".to_string(), json!(true))]));
+    let d = id_of(&s.execute("path.create", &json!({"d": "M0 0 L100 0 M100 0 L100 100"})).unwrap());
+    let other = line(&mut s, &[(0.0, 200.0), (100.0, 200.0)], false);
+    s.execute("object.isolate", &json!({"id": other.0})).unwrap();
+    let also = json!([{"id": d.0, "subpath": 1, "end": "start"}]);
+    let r =
+        s.execute("addon.pathtools.extend", &json!({"id": d.0, "subpath": 0, "end": "end", "length": 20, "mode": "bezier", "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(0)), "{r}");
+    assert!(r.get("warning").is_none(), "nothing is said to follow: {r}");
+    let pd = path(&s, d);
+    let (dragged, start) = (pd.subpaths[0].anchors.last().unwrap().p, pd.subpaths[1].anchors[0].p);
+    assert!((dragged.x - 120.0).abs() < 1e-6, "{dragged:?}");
+    assert!((start.y + 20.0).abs() < 1e-6 && (start.x - 100.0).abs() < 1e-6, "its own change: {start:?}");
+}
+
+/// Review: an end on a path locked since it was picked is left out, and the dragged path and the
+/// other ends still change.
+#[test]
+fn an_end_on_a_path_locked_since_it_was_picked_is_left_out() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let c = line(&mut s, &[(0.0, 100.0), (100.0, 100.0)], false);
+    s.execute("object.lock", &json!({"ids": [b.0]})).unwrap();
+    let r = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": a.0, "end": "end", "length": 20, "also": [{"id": b.0, "end": "end"}, {"id": c.0, "end": "end"}]}),
+        )
+        .unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("locked or hidden")), "{r}");
+    let end = |id| path(&s, id).subpaths[0].anchors.last().unwrap().p;
+    assert!((end(a).x - 120.0).abs() < 1e-6 && (end(c).x - 120.0).abs() < 1e-6 && (end(b).x - 100.0).abs() < 1e-6);
+}
+
+/// Review: the anchors one extend's paths hold together are bounded, so a long list of long
+/// spirals stops early. The ends past the bound are left out, and the reply says why; the dragged
+/// path and the ends before them still change.
+#[test]
+fn extend_bounds_the_anchors_of_a_batch() {
+    let mut s = session();
+    let first = line(&mut s, &[(0.0, 0.0), (1.0, 0.0)], false);
+    let also: Vec<Value> =
+        (0..250).map(|i| json!({"id": line(&mut s, &[(0.0, 2.0 + i as f64), (1.0, 2.0 + i as f64)], false).0, "end": "end"})).collect();
+    let before = path(&s, first);
+    let r = s
+        .execute(
+            "addon.pathtools.extend",
+            &json!({"id": first.0, "subpath": 0, "end": "end", "length": 1000, "mode": "spiral", "radius": {"fixed": 1}, "winding": 0.001, "also": also}),
+        )
+        .unwrap();
+    assert_ne!(path(&s, first), before, "the dragged path changes");
+    let (changed, skipped) = (r["changed"].as_u64().unwrap(), r["skipped"].as_u64().unwrap());
+    assert!(changed > 1 && skipped > 0 && changed + skipped == 251, "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("1000000 anchors")), "{r}");
+}
+
+/// Review: the two ends of one subpath are two ends. One left out (too far) leaves the other free
+/// to change; one subpath takes one change in an extend, so the other end of a subpath already
+/// changing (the dragged subpath's too) is left out, counted and named, not dropped unsaid.
+#[test]
+fn the_other_end_of_a_subpath_is_its_own_end() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let both = json!([{"id": b.0, "end": "start", "factor": 2}, {"id": b.0, "end": "end", "factor": 1}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 600000, "also": both})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(1)), "the start too far, the end changes: {r}");
+    let end = path(&s, b).subpaths[0].anchors.last().unwrap().p;
+    assert!((end.x - 600100.0).abs() < 1e-3, "{end:?}");
+
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let b = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let also = json!([{"id": a.0, "end": "start"}, {"id": b.0, "end": "start"}, {"id": b.0, "end": "end"}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": also})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(2), json!(2)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("already changing")), "{r}");
+    let pb = path(&s, b);
+    assert!((pb.subpaths[0].anchors[0].p.x + 20.0).abs() < 1e-6, "b's start changes: {:?}", pb.subpaths[0].anchors[0].p);
+    assert!((pb.subpaths[0].anchors.last().unwrap().p.x - 100.0).abs() < 1e-6, "b's end takes no second change");
+}
+
+/// Review: an end named twice is taken once, whether its first naming changed it or left it out,
+/// so a long list naming one large path again and again does its work once.
+#[test]
+fn an_end_named_twice_is_taken_once_even_when_left_out() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let c = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    let twice = json!([{"id": c.0, "end": "end", "factor": 2}, {"id": c.0, "end": "end", "factor": 2}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 900000, "also": twice})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
+}
+
+/// Review: an end on a deleted path named twice is left out once, counted and named once.
+#[test]
+fn an_end_on_a_deleted_path_named_twice_is_left_out_once() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let c = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    s.execute("edit.clear", &json!({"ids": [c.0]})).unwrap();
+    let twice = json!([{"id": c.0, "end": "end"}, {"id": c.0, "end": "end"}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": twice})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("1 other end(s) on a path deleted")), "{r}");
 }

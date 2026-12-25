@@ -1133,6 +1133,102 @@ fn an_anchor_drag_after_a_command_renumbers_its_anchors_moves_no_other_anchor() 
     }
 }
 
+/// An Extend Path drag with All Selected Paths on, and a command during it that changes a selected
+/// compound path's subpaths in more than a move (Reverse Path Direction): the drag names those
+/// subpaths' ends by index and side as they were, so it ends without an edit of its own rather
+/// than change the wrong ends; the command's edit stays.
+#[test]
+fn an_extend_drag_after_a_command_renumbers_an_other_path_ends_without_an_edit() {
+    for real_time in [true, false] {
+        let at = format!("real time {real_time}");
+        let mut s = Session::new();
+        s.prefs.real_time_drawing = real_time;
+        s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+        let id = |v: serde_json::Value| NodeId(v["id"].as_u64().unwrap());
+        let dragged = id(s.execute("path.create", &json!({"d": "M100 100 L200 100"})).unwrap());
+        let other = id(s.execute("path.create", &json!({"d": "M100 200 L200 200 M100 300 L250 300"})).unwrap());
+        s.execute("select.set", &json!({"ids": [dragged.0, other.0]})).unwrap();
+        s.select_tool("extendPath", view()).unwrap();
+        s.set_tool_option("intersections", &json!(false));
+        let anchors = |s: &Session| -> Vec<(i64, i64)> {
+            let doc = &s.doc().unwrap().doc;
+            let mut v: Vec<_> = doc
+                .node(other)
+                .and_then(|n| n.path_data())
+                .unwrap()
+                .anchors()
+                .map(|(_, _, a)| (a.p.x.round() as i64, a.p.y.round() as i64))
+                .collect();
+            v.sort();
+            v
+        };
+        let before = anchors(&s);
+        let steps = s.doc().unwrap().history.undo.len();
+        drag_with(&mut s, &[(200.0, 100.0), (210.0, 100.0), (230.0, 100.0)], |s| {
+            s.execute("path.reverse", &json!({"id": other.0})).unwrap();
+        });
+        assert!(!s.in_interaction(), "{at}");
+        assert_eq!(anchors(&s), before, "{at}: no end of the other path changed");
+        assert_eq!(s.doc().unwrap().history.undo.len(), steps + 1, "{at}: only the command is a step");
+    }
+}
+
+/// An Extend Path drag with All Selected Paths on, and a command during it that deletes a path:
+/// another selected path the drag would change is left out and the drag still extends the dragged
+/// path, as a move drag leaves out an object a command removed; the dragged path deleted ends the
+/// drag without an edit of its own. Either way the deletion stays, as a step of its own.
+#[test]
+fn an_extend_drag_after_a_command_deletes_a_path() {
+    for (real_time, delete_dragged) in [(true, false), (false, false), (true, true), (false, true)] {
+        let at = format!("real time {real_time}, dragged deleted {delete_dragged}");
+        let mut s = Session::new();
+        s.prefs.real_time_drawing = real_time;
+        s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+        let id = |v: serde_json::Value| NodeId(v["id"].as_u64().unwrap());
+        let dragged = id(s.execute("path.create", &json!({"d": "M100 100 L200 100"})).unwrap());
+        let other = id(s.execute("path.create", &json!({"d": "M100 200 L200 200"})).unwrap());
+        s.execute("select.set", &json!({"ids": [dragged.0, other.0]})).unwrap();
+        s.select_tool("extendPath", view()).unwrap();
+        s.set_tool_option("intersections", &json!(false));
+        let steps = s.doc().unwrap().history.undo.len();
+        let gone = if delete_dragged { dragged } else { other };
+        drag_with(&mut s, &[(200.0, 100.0), (210.0, 100.0), (230.0, 100.0), (240.0, 100.0)], |s| {
+            s.execute("edit.clear", &json!({"ids": [gone.0]})).unwrap();
+        });
+        assert!(!s.in_interaction(), "{at}");
+        assert!(s.doc().unwrap().doc.node(gone).is_none(), "{at}: the deletion stays");
+        if delete_dragged {
+            assert_eq!(s.doc().unwrap().history.undo.len(), steps + 1, "{at}: only the deletion is a step");
+        } else {
+            let end = s.doc().unwrap().doc.node(dragged).and_then(|n| n.path_data()).unwrap().subpaths[0].anchors.last().unwrap().p;
+            assert!((end.x - 240.0).abs() < 1e-6, "{at}: the dragged path is extended: {end:?}");
+            assert_eq!(s.doc().unwrap().history.undo.len(), steps + 2, "{at}: the deletion, then the drag");
+        }
+    }
+}
+
+/// An Extend Path drag naming one compound path's many subpaths, with a command during it: the
+/// check that the drag's paths kept their layout compares each path once, not once per subpath.
+#[test]
+fn an_extend_drag_checks_each_named_path_once_after_a_command() {
+    let mut s = Session::new();
+    s.execute("file.new", &json!({"width": 400, "height": 400})).unwrap();
+    let id = |v: serde_json::Value| NodeId(v["id"].as_u64().unwrap());
+    let dragged = id(s.execute("path.create", &json!({"d": "M100 100 L200 100"})).unwrap());
+    let d: String = (0..50).map(|i| format!("M100 {} L150 {} ", 150 + 4 * i, 150 + 4 * i)).collect();
+    let other = id(s.execute("path.create", &json!({"d": d})).unwrap());
+    s.execute("select.set", &json!({"ids": [dragged.0, other.0]})).unwrap();
+    s.select_tool("extendPath", view()).unwrap();
+    s.set_tool_option("intersections", &json!(false));
+    let mut checks = None;
+    drag_with(&mut s, &[(200.0, 100.0), (210.0, 100.0), (230.0, 100.0)], |s| {
+        let before = crate::session::extend_path_checks();
+        s.execute("path.create", &json!({"d": "M300 350 L350 350"})).unwrap();
+        checks = Some(crate::session::extend_path_checks() - before);
+    });
+    assert_eq!(checks, Some(2), "the dragged path and the compound path, once each");
+}
+
 /// A Direct Selection drag of an anchor, with a command during it that moves the path: the drag
 /// goes on and moves the same anchor of the moved path.
 #[test]
