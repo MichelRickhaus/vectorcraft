@@ -517,6 +517,12 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
         let mut changing = std::collections::HashSet::from([(id, si)]);
         for e in list {
             let v = e.get("id").unwrap_or(&Value::Null);
+            let osi = usize_opt(e, "subpath", C)?.unwrap_or(0);
+            if let Some(n) = v.as_u64()
+                && !seen.insert((NodeId(n), osi, text_param(e, "end", C)? == Some("start")))
+            {
+                continue;
+            }
             // An end on a path deleted since it was picked (a command during the drag) is left out,
             // as one locked or hidden since is; the rest go ahead.
             if v.as_u64().is_some_and(|n| s.doc().is_ok_and(|st| st.doc.node(NodeId(n)).is_none())) {
@@ -525,10 +531,6 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
                 continue;
             }
             let oid = checked_id(s, v, C)?;
-            let osi = usize_opt(e, "subpath", C)?.unwrap_or(0);
-            if !seen.insert((oid, osi, text_param(e, "end", C)? == Some("start"))) {
-                continue;
-            }
             if changing.contains(&(oid, osi)) {
                 skipped += 1;
                 second += 1;

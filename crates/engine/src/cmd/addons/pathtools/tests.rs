@@ -1981,3 +1981,16 @@ fn an_end_named_twice_is_taken_once_even_when_left_out() {
     let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 900000, "also": twice})).unwrap();
     assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
 }
+
+/// Review: an end on a deleted path named twice is left out once, counted and named once.
+#[test]
+fn an_end_on_a_deleted_path_named_twice_is_left_out_once() {
+    let mut s = session();
+    let a = line(&mut s, &[(0.0, 0.0), (100.0, 0.0)], false);
+    let c = line(&mut s, &[(0.0, 50.0), (100.0, 50.0)], false);
+    s.execute("edit.clear", &json!({"ids": [c.0]})).unwrap();
+    let twice = json!([{"id": c.0, "end": "end"}, {"id": c.0, "end": "end"}]);
+    let r = s.execute("addon.pathtools.extend", &json!({"id": a.0, "end": "end", "length": 20, "also": twice})).unwrap();
+    assert_eq!((r["changed"].clone(), r["skipped"].clone()), (json!(1), json!(1)), "{r}");
+    assert!(r["warning"].as_str().is_some_and(|w| w.contains("1 other end(s) on a path deleted")), "{r}");
+}
